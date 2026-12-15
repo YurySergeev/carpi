@@ -171,3 +171,53 @@ def test_manifest_rejects_dates_that_are_not_plain_toml_dates(tmp_path, value):
     entry = ENTRY.format(id="a", file=BASELINE.name).replace("date = 2026-09-25", f"date = {value}")
     with pytest.raises(bs.BuildError, match="date"):
         bs.load_manifest(_manifest(tmp_path, entry))
+
+
+# ---------- the page itself ----------
+
+from html.parser import HTMLParser
+
+SECTION_IDS = {"content", "top", "finding", "built", "checks", "drives"}
+URL_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)   # https:, data:, mailto: ...
+
+
+class _PageRefs(HTMLParser):
+    """Collects element ids, in-page #links, and local href/src paths from a page."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids, self.anchors, self.local = set(), set(), set()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if attrs.get("id"):
+            self.ids.add(attrs["id"])
+        for key in ("href", "src"):
+            value = attrs.get(key)
+            if not value:
+                continue
+            if value.startswith("#"):
+                if len(value) > 1:
+                    self.anchors.add(value[1:])
+            elif not URL_SCHEME.match(value) and not value.startswith("//"):
+                self.local.add(value.split("#")[0].split("?")[0])
+
+
+def _page_refs(path):
+    refs = _PageRefs()
+    refs.feed(Path(path).read_text(encoding="utf-8"))
+    return refs
+
+
+def test_page_has_its_sections_and_every_anchor_resolves():
+    refs = _page_refs(REPO / "web" / "index.html")
+    assert SECTION_IDS <= refs.ids, f"missing section ids: {SECTION_IDS - refs.ids}"
+    assert refs.anchors <= refs.ids, f"links to missing ids: {refs.anchors - refs.ids}"
+
+
+def test_built_page_has_every_local_asset(tmp_path):
+    out = tmp_path / "_site"
+    bs.build(REPO / "data" / "drives.toml", REPO / "web", out)
+    refs = _page_refs(out / "index.html")
+    missing = sorted(r for r in refs.local if not (out / r).exists())
+    assert not missing, f"index.html references files the build lacks: {missing}"

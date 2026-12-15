@@ -4,76 +4,255 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CarPi drive log · Yury Sergeev</title>
-  <meta name="description" content="Engine data from a 2017 Audi A3, logged over CAN by a Raspberry Pi. Browse drives, signals and fuel-trim breakdowns.">
-  <meta name="theme-color" content="#0e0f11">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230e0f11'/%3E%3Cpath d='M2 11h3V5h2v6h2V7h2v4h3' fill='none' stroke='%23f2b54a' stroke-width='1.5'/%3E%3C/svg%3E">
+  <meta name="description" content="Engine data from a 2017 Audi A3, logged over CAN by a Raspberry Pi: what it found, how it's built, how every value is checked, and each drive to explore.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css" integrity="sha384-IfV0B7MIOYuO95kO9G5ySKPz/85zqFNOAs8iy4tkK5zd9izhJAB8b7lHrwYqqmYE" crossorigin="anonymous">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="site.css?v=2026-12-15">
+  <link rel="stylesheet" href="style.css?v=2026-12-15">
+  <script>
+    document.documentElement.classList.add('js');
+    // Restore Sport mode before first paint. Shared with the main site: same origin, same key.
+    try { if (localStorage.getItem('mode') === 'sport') document.documentElement.dataset.mode = 'sport'; } catch (e) {}
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js" integrity="sha384-XMP23k7YSCFr13Xrkxh4IO0v1W+8fB6AP+3Vycxphp2Z0V2vocAZHyuGaFCysrtM" crossorigin="anonymous" defer></script>
-  <script src="app.js" defer></script>
+  <script src="site.js?v=2026-12-15" defer></script>
+  <script src="app.js?v=2026-12-15" defer></script>
 </head>
 <body>
-  <div class="page">
-    <header class="hero">
-      <a class="back" href="https://yurysergeev.github.io/">← Yury Sergeev</a>
-      <h1>CarPi drive log</h1>
-      <p class="lede">Engine data from my 2017 Audi A3, requested from the ECU over CAN by a Raspberry Pi on the OBD-II port, about 8 times a second.</p>
-      <p class="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Loading drives…</span></p>
+  <a class="skip-link" href="#content">Skip to content</a>
 
-      <div class="stats" id="stats" aria-live="polite"></div>
-      <p class="finding" id="finding" hidden></p>
-    </header>
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner wrap">
+      <a class="brand" href="https://yurysergeev.github.io/">Yury Sergeev</a>
+      <nav class="nav" id="site-nav" aria-label="Sections">
+        <ul>
+          <li><a href="#finding">Finding</a></li>
+          <li><a href="#built">How it's built</a></li>
+          <li><a href="#checks">Checks</a></li>
+          <li><a href="#drives">Drives</a></li>
+        </ul>
+      </nav>
+      <!-- Gear selector, seen from the driver's seat (windshield at the top): a D/S indicator in a
+           rounded outline on the left, and the knob with its release button facing forward.
+           D (Drive) is the standard look; pull the knob back to S (Sport). -->
+      <button class="shifter" type="button" aria-pressed="false" aria-label="Sport mode" title="Shift to Sport">
+        <span class="gear-gate" aria-hidden="true">
+          <span class="gear" data-gear="D">D</span>
+          <span class="gear" data-gear="S">S</span>
+        </span>
+        <svg class="lever" viewBox="0 0 44 64" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="lever-trim" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#f2f2f2"/>
+              <stop offset="0.35" stop-color="#7a7a7a"/>
+              <stop offset="0.62" stop-color="#d8d8d8"/>
+              <stop offset="1" stop-color="#4a4a4a"/>
+            </linearGradient>
+            <radialGradient id="lever-boot" cx="0.5" cy="0.48" r="0.62">
+              <stop offset="0" stop-color="#6a6a6a"/>
+              <stop offset="0.6" stop-color="#4a4a4a"/>
+              <stop offset="1" stop-color="#2c2c2c"/>
+            </radialGradient>
+            <!-- perforated leather: staggered rows of small holes -->
+            <pattern id="lever-perf" width="2.6" height="2.3" patternUnits="userSpaceOnUse">
+              <circle cx="0.65" cy="0.575" r="0.5"/>
+              <circle cx="1.95" cy="1.725" r="0.5"/>
+            </pattern>
+            <radialGradient id="lever-knob" cx="0.42" cy="0.36" r="0.72">
+              <stop offset="0" stop-color="#4e4e4e"/>
+              <stop offset="0.45" stop-color="#1f1f1f"/>
+              <stop offset="1" stop-color="#070707"/>
+            </radialGradient>
+            <radialGradient id="lever-shine" cx="0.5" cy="0.5" r="0.5">
+              <stop offset="0" stop-color="#fff" stop-opacity="0.42"/>
+              <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="lever-button" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f6f6f6"/>
+              <stop offset="0.5" stop-color="#9c9c9c"/>
+              <stop offset="1" stop-color="#383838"/>
+            </linearGradient>
+          </defs>
+          <!-- console trim and the leather boot inside it -->
+          <rect class="lever-frame" x="3" y="2" width="38" height="60" rx="10"/>
+          <rect class="lever-boot" x="6" y="5" width="32" height="54" rx="7.5"/>
+          <rect class="lever-glow" x="6.6" y="5.6" width="30.8" height="52.8" rx="7"/>
+          <path class="lever-folds" d="M9.6 9.6 L15.2 16.4 M34.4 9.6 L28.8 16.4 M9.6 54.4 L15.2 47.4 M34.4 54.4 L28.8 47.4 M7.4 31.6 H11.8 M36.6 31.6 H32.2"/>
+          <path class="lever-folds-lit" d="M10.6 9.1 L16.1 15.8 M33.4 9.1 L27.9 15.8 M10.6 54.9 L16.1 48 M33.4 54.9 L27.9 48 M7.4 30.6 H11.8 M36.6 30.6 H32.2"/>
+          <!-- the knob: release button at the front, facing the windshield -->
+          <g class="lever-knob-group">
+            <ellipse class="lever-shadow" cx="22" cy="27.6" rx="13" ry="17"/>
+            <rect class="lever-button" x="16.9" y="6.4" width="10.2" height="6.2" rx="2.4"/>
+            <path class="lever-knob" d="M22 10 C28.4 10 31.9 13.4 32.2 19 L33.4 33.4 C33.8 38.8 29.6 42.4 22 42.4 C14.4 42.4 10.2 38.8 10.6 33.4 L11.8 19 C12.1 13.4 15.6 10 22 10 Z"/>
+            <path class="lever-edge" d="M22 10 C28.4 10 31.9 13.4 32.2 19 L33.4 33.4 C33.8 38.8 29.6 42.4 22 42.4 C14.4 42.4 10.2 38.8 10.6 33.4 L11.8 19 C12.1 13.4 15.6 10 22 10 Z"/>
+            <path class="lever-perf" d="M22 12.7 C26.9 12.7 29.4 15.3 29.6 19.4 L30.7 33 C31 36.9 27.9 39.7 22 39.7 C16.1 39.7 13 36.9 13.3 33 L14.4 19.4 C14.6 15.3 17.1 12.7 22 12.7 Z"/>
+            <path class="lever-stitch" d="M22 12.7 C26.9 12.7 29.4 15.3 29.6 19.4 L30.7 33 C31 36.9 27.9 39.7 22 39.7 C16.1 39.7 13 36.9 13.3 33 L14.4 19.4 C14.6 15.3 17.1 12.7 22 12.7 Z"/>
+            <ellipse class="lever-shine" cx="19" cy="21.6" rx="5.4" ry="7.4"/>
+            <path class="lever-button-lit" d="M18.8 7.7 H25.2"/>
+          </g>
+        </svg>
+      </button>
+    </div>
+  </header>
 
-    <main id="content">
-      <section class="section" aria-labelledby="drives-h">
-        <h2 class="label" id="drives-h">Drives</h2>
-        <div class="drive-groups" id="drives"></div>
-      </section>
-
-      <section class="section" aria-labelledby="trace-h">
-        <div class="section-head">
-          <h2 class="label" id="trace-h">Signal trace</h2>
-          <p class="hint"><span class="hint-mouse">Hover to read values · drag to zoom · double-click to reset</span><span class="hint-touch">Best explored on a laptop: hover to read, drag to zoom</span></p>
-        </div>
-        <div class="signals" id="signals" role="group" aria-label="Signals to plot"></div>
-        <p class="readout" id="readout" aria-live="off">&nbsp;</p>
-        <div class="trace" id="trace"></div>
-      </section>
-
-      <section class="section" aria-labelledby="trim-h">
-        <div class="section-head">
-          <h2 class="label" id="trim-h">Fuel trim by engine speed</h2>
-          <label class="toggle"><input type="checkbox" id="steady" checked> Steady state only</label>
-        </div>
-        <p class="caption" id="trim-caption"></p>
-        <div class="bands" id="bands"></div>
-      </section>
-
-      <section class="section" aria-labelledby="checks-h">
-        <h2 class="label" id="checks-h">Sensor checks</h2>
-        <p class="caption">Every decoded value compared against a physical or expected reference before the data is trusted.</p>
-        <ul class="checks" id="checks"></ul>
-      </section>
-
-      <section class="section" aria-labelledby="built-h">
-        <h2 class="label" id="built-h">How it's built</h2>
-        <ol class="pipeline">
-          <li>Pi 4 + MCP2515 on the OBD-II port</li>
-          <li>OBD-II polling over SocketCAN</li>
-          <li>One CSV per drive</li>
-          <li>Python analysis in a GitHub Action</li>
-          <li>This page</li>
-        </ol>
-        <p class="caption">The car's gateway blocks passive listening, so the logger asks the engine for each value, with a small ISO-TP layer for multi-frame replies. Code, hardware notes and the full report are <a class="inline-link" href="https://github.com/YurySergeev/carpi">on GitHub</a>.</p>
-      </section>
-    </main>
-
-    <footer class="footer">
-      <a class="inline-link" href="https://yurysergeev.github.io/">Yury Sergeev</a> · <a class="inline-link" href="https://github.com/YurySergeev/carpi">Source</a>
-    </footer>
+  <!-- Shift lights: sweep across the top when shifting into Sport -->
+  <div class="shift-lights" aria-hidden="true">
+    <span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span>
+    <span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span>
+    <span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span><span style="--i:11"></span>
   </div>
+
+  <main id="content">
+    <!-- ============ Hero ============ -->
+    <section class="hero" id="top" aria-labelledby="page-title">
+      <div class="hero-media" aria-hidden="true">
+        <!-- app.js draws the story drive's speed trace here -->
+        <svg class="hero-line" id="hero-line" viewBox="0 0 1440 120" preserveAspectRatio="xMidYMax slice" focusable="false"></svg>
+      </div>
+
+      <div class="hero-inner wrap">
+        <h1 class="eyebrow" id="page-title">CarPi drive log <span class="eyebrow-sep">·</span> CAN bus telemetry</h1>
+        <p class="hero-title">Reading the engine, eight times a second.</p>
+        <p class="hero-sub">A Raspberry Pi on my Audi A3's OBD-II port asks the engine for about two dozen values, logs every drive, and a tested Python pipeline publishes it here.</p>
+        <div class="hero-actions">
+          <a class="btn btn--light" href="#drives">
+            Explore the drives
+            <svg class="icon icon--down" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13M5 11l5 5 5-5"/></svg>
+          </a>
+          <a class="btn btn--outline-light" href="https://github.com/YurySergeev/carpi">
+            Source on GitHub
+            <svg class="icon icon--out" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5"/></svg>
+          </a>
+        </div>
+        <dl class="totals" aria-label="Project totals">
+          <div class="total"><dt>Drives logged</dt><dd id="total-drives">–</dd></div>
+          <div class="total"><dt>On the road</dt><dd id="total-miles">–</dd></div>
+          <div class="total"><dt>Samples</dt><dd id="total-samples">–</dd></div>
+          <div class="total"><dt>Sensor checks passed</dt><dd id="total-checks">–</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- ============ 01 · The finding ============ -->
+    <section class="section section--white" id="finding" aria-labelledby="finding-h">
+      <div class="wrap">
+        <h2 class="section-label" id="finding-h">01 · The finding</h2>
+        <div class="finding-grid">
+          <div>
+            <p class="statement" data-reveal>
+              <span id="finding-idle">Extra fuel at idle.</span>
+              <span class="statement-muted" id="finding-driving">Almost none while driving.</span>
+            </p>
+            <p class="finding-copy" data-reveal>The engine computer is adding fuel only when the engine idles, the classic signature of a small vacuum leak. The usual suspect on this engine is the PCV valve, so it's being replaced and retested.</p>
+          </div>
+          <figure class="evidence" data-reveal>
+            <figcaption class="evidence-caption" id="evidence-caption">Fuel trim by engine speed, warm engine</figcaption>
+            <div class="bands" id="story-bands"></div>
+          </figure>
+        </div>
+        <ol class="timeline" id="timeline" aria-label="Before and after the repair" data-reveal></ol>
+      </div>
+    </section>
+
+    <!-- ============ 02 · How it's built ============ -->
+    <section class="section section--gray" id="built" aria-labelledby="built-h">
+      <div class="wrap">
+        <h2 class="section-label" id="built-h">02 · How it's built</h2>
+        <ol class="pipeline" data-reveal>
+          <li><strong>Pi 4 + MCP2515</strong><span>On the OBD-II port</span></li>
+          <li><strong>Polls the engine</strong><span>SocketCAN, ISO-TP</span></li>
+          <li><strong>One CSV per drive</strong><span>About 8 rows a second</span></li>
+          <li><strong>Python analysis</strong><span>Tested in CI</span></li>
+          <li><strong>This page</strong><span>GitHub Pages</span></li>
+        </ol>
+        <div class="built-copy">
+          <p data-reveal>The car's gateway blocks passive listening, so the logger asks the engine for each value, with a small ISO-TP layer for multi-frame replies. Code, hardware notes and the full report are <a class="inline-link" href="https://github.com/YurySergeev/carpi">on GitHub</a>.</p>
+          <ul class="skills" aria-label="Tools used" data-reveal>
+            <li>Python</li>
+            <li>SocketCAN</li>
+            <li>ISO-TP</li>
+            <li>pandas</li>
+            <li>pytest</li>
+            <li>GitHub Actions</li>
+            <li>uPlot</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 03 · Checked before it's trusted ============ -->
+    <section class="section section--white" id="checks" aria-labelledby="checks-h">
+      <div class="wrap">
+        <h2 class="section-label" id="checks-h">03 · Checked before it's trusted</h2>
+        <p class="checks-headline" id="checks-headline" data-reveal>Every value is checked before it's trusted.</p>
+        <p class="checks-intro" data-reveal>Each decoded value is compared against a physical or expected reference before the data is used. Shown here: the <span id="checks-drive">first</span> drive. Every drive's own results are in the explorer below.</p>
+        <ul class="checks checks--story" id="story-checks" data-reveal></ul>
+      </div>
+    </section>
+
+    <!-- ============ 04 · Explore the drives ============ -->
+    <section class="section section--gray" id="drives" aria-labelledby="drives-h">
+      <div class="wrap">
+        <h2 class="section-label" id="drives-h">04 · Explore the drives</h2>
+        <div class="explorer" id="explorer">
+          <noscript><p class="error">The charts need JavaScript. The raw drive data is <a class="inline-link" href="https://github.com/YurySergeev/carpi/tree/main/data">on GitHub</a>.</p></noscript>
+          <p class="explore-intro">Pick a drive. Everything below follows it.</p>
+          <div class="drive-groups" id="drive-list"></div>
+
+          <div class="drive-detail">
+            <div class="stats" id="stats" aria-live="polite"></div>
+            <p class="drive-finding" id="drive-finding" hidden></p>
+          </div>
+
+          <div class="block">
+            <div class="block-head">
+              <h3 class="block-title" id="trace-h">Signal trace</h3>
+              <p class="hint"><span class="hint-mouse">Hover to read values · drag to zoom · double-click to reset</span><span class="hint-touch">Best explored on a laptop: hover to read, drag to zoom</span></p>
+            </div>
+            <div class="signals" id="signals" role="group" aria-label="Signals to plot"></div>
+            <p class="readout" id="readout" aria-live="off">&nbsp;</p>
+            <div class="plots" id="trace"></div>
+          </div>
+
+          <div class="block">
+            <div class="block-head">
+              <h3 class="block-title" id="trim-h">Fuel trim by engine speed</h3>
+              <label class="toggle"><input type="checkbox" id="steady" checked> Steady state only</label>
+            </div>
+            <p class="caption" id="trim-caption"></p>
+            <div class="bands" id="bands"></div>
+          </div>
+
+          <div class="block">
+            <h3 class="block-title" id="drive-checks-h">Sensor checks for this drive</h3>
+            <ul class="checks" id="checks-list" aria-labelledby="drive-checks-h"></ul>
+          </div>
+
+          <p class="analyzer">
+            <a class="btn btn--outline" href="https://carpi-analyzer.onrender.com/" target="_blank" rel="noopener" data-warm aria-describedby="analyzer-note">
+              Open the full analyzer<span class="sr-only"> (opens in a new tab)</span>
+              <svg class="icon icon--out" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M7.5 6H14v6.5"/></svg>
+            </a>
+            <span class="note" id="analyzer-note">Free host · first load may take ~30s</span>
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <p class="footer-status"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Loading drives…</span></p>
+      <nav class="footer-links" aria-label="More">
+        <a class="is-back" href="https://yurysergeev.github.io/"><span aria-hidden="true">←</span> Back to Yury Sergeev</a>
+        <a href="https://github.com/YurySergeev/carpi">Source on GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <p class="footer-legal">© 2026 Yury Sergeev · Logged on a 2017 Audi A3</p>
+    </div>
+  </footer>
 </body>
 </html>

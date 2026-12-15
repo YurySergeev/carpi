@@ -1,0 +1,664 @@
+/* =========================================================
+   Shared look, copied from the main site (YurySergeev.github.io, styles.css)
+   on 2026-12-15. Keep in step with it by hand: tokens, type, top bar, gear
+   shifter, shift lights, buttons, hero base, section labels, footer, motion
+   and Sport mode. This page's own styles are in style.css.
+   ========================================================= */
+
+/* ---------- Tokens ---------- */
+
+:root {
+  --black: #000;
+  --white: #fff;
+  --panel: #f3f3f3;          /* light gray section */
+  --hair: #e2e2e2;           /* hairline on white */
+  --hair-strong: #cfcfcf;    /* frame border */
+  --hair-dark: #262626;      /* hairline on black */
+  --ink: #111;               /* headings on white */
+  --body: #222;              /* body text on white, 15.9:1 */
+  --muted: #4a4a4a;          /* secondary on white 8.9:1, on panel 8.0:1 */
+  --ghost: #c9c9c9;          /* decorative numerals */
+  --on-dark: #fff;
+  --on-dark-muted: #c2c2c2;  /* secondary on black, 11.9:1 */
+  --red: #d4002a;            /* signal red: lines, markers, never body text */
+  --surface: #fff;           /* page and card surfaces */
+  --rule: #000;              /* strong rules above lists and tables */
+  --stroke: #000;            /* drawing lines */
+  --faint: #9a9a9a;          /* secondary drawing lines */
+  --dash: #b5b5b5;           /* dashed and scale lines in drawings */
+
+  --sans: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Type scale: body copy 17-19px, sub-lines 16-17px, nothing under 13px */
+  --fs-body: clamp(1.0625rem, 0.98rem + 0.3vw, 1.1875rem);
+  --fs-lead: clamp(1.1875rem, 1.05rem + 0.5vw, 1.375rem);
+  --fs-sub: clamp(1rem, 0.95rem + 0.15vw, 1.0625rem);
+  --fs-small: 0.9375rem;
+  --fs-label: 0.8125rem;
+
+  --wide: 125%;
+  --semi-wide: 112%;
+
+  --max: 1440px;
+  --gutter: clamp(1.25rem, 5vw, 6rem);
+  --bar-h: 4rem;
+  --section-pad: clamp(4.5rem, 10vw, 9rem);
+  --trace-h: clamp(130px, 15vw, 210px);
+  --trace-gap: clamp(1.5rem, 4vw, 3rem);
+
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+
+/* ---------- Base ---------- */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--black);
+  scroll-behavior: smooth;
+  scroll-padding-top: var(--bar-h);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--body);
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+a { color: inherit; text-decoration: none; }
+strong { color: var(--ink); font-weight: 600; }
+img, svg { display: block; }
+
+::selection { background: var(--red); color: var(--white); }
+
+:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 3px;
+}
+
+.wrap {
+  width: 100%;
+  max-width: var(--max);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 1rem;
+  z-index: 200;
+  padding: 0.75rem 1rem;
+  background: var(--white);
+  color: var(--black);
+  font-weight: 600;
+}
+.skip-link:focus { top: 1rem; }
+
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Shared label style: wide, uppercase, tracked */
+.brand,
+.nav a,
+.eyebrow,
+.section-label,
+.btn,
+.footer-links a {
+  font-stretch: var(--wide);
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+}
+
+/* ---------- Top bar ---------- */
+
+.topbar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 100;
+  height: var(--bar-h);
+  color: var(--on-dark);
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition: background-color 0.3s var(--ease), color 0.3s var(--ease), border-color 0.3s var(--ease);
+}
+
+.topbar.is-dark {
+  background: var(--black);
+  border-bottom-color: var(--hair-dark);
+}
+
+.topbar.is-solid {
+  color: var(--ink);
+  background: var(--surface);
+  border-bottom-color: var(--hair);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: clamp(1rem, 2.5vw, 2.5rem);
+  height: 100%;
+}
+
+.topbar { --bar-bg: #000; }                 /* what sits behind the bar: used by the shifter */
+.topbar.is-solid { --bar-bg: var(--surface); }
+
+.brand {
+  position: relative;
+  z-index: 2;
+  margin-right: auto;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.nav ul {
+  display: flex;
+  gap: clamp(1.25rem, 2.5vw, 2.5rem);
+}
+
+.nav a {
+  position: relative;
+  display: block;
+  padding: 0.5rem 0;
+  font-size: var(--fs-label);
+  font-weight: 600;
+}
+
+.nav a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.15rem;
+  height: 2px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s var(--ease), background-color 0.3s var(--ease);
+}
+.nav a:hover::after,
+.nav a:focus-visible::after { transform: scaleX(1); }
+.nav a.is-active::after { transform: scaleX(1); background: var(--red); }
+
+/* Phones: name and shifter only. The page is one column, so it needs no menu. */
+@media (max-width: 767px) {
+  .nav { display: none; }
+}
+
+/* ---------- Gear selector: top-down, as seen from the driver's seat ----------
+   Windshield at the top. A D/S indicator in a rounded outline sits on the left; the knob,
+   with its release button facing forward, sits in a trimmed leather boot and is pulled back
+   (down the screen) from D to S. */
+
+.shifter { display: none; }               /* needs JS to do anything */
+
+.js .shifter {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 3.75rem;
+  padding: 0 0.1rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* indicator colors follow what the bar sits over */
+.topbar,
+[data-mode="sport"] .topbar.is-solid {
+  --gate-line: rgba(255, 255, 255, 0.55);
+  --gate-off: #707070;
+  --gate-on: #fff;
+  --gate-glow: rgba(255, 255, 255, 0.6);
+}
+.topbar.is-solid {
+  --gate-line: rgba(0, 0, 0, 0.42);
+  --gate-off: #a0a0a0;
+  --gate-on: #111;
+  --gate-glow: transparent;
+}
+
+/* D over S in a thin outline with rounded corners */
+.gear-gate {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  width: 1.55rem;
+  height: 2.7rem;
+  padding: 0.42rem 0;
+  border: 1.5px solid var(--gate-line);
+  border-radius: 0.55rem;
+  transition: border-color 0.3s var(--ease);
+}
+
+.gear {
+  color: var(--gate-off);
+  font-size: 0.875rem;
+  font-stretch: var(--wide);
+  font-weight: 800;
+  line-height: 1;
+  transition: color 0.3s var(--ease), text-shadow 0.3s var(--ease);
+}
+.shifter[aria-pressed="false"] [data-gear="D"] { color: var(--gate-on); text-shadow: 0 0 6px var(--gate-glow); }
+.shifter[aria-pressed="true"] [data-gear="S"] { color: #ff2a45; text-shadow: 0 0 8px rgba(255, 42, 69, 0.85); }
+
+/* Until a visitor has shifted once, the S lamp breathes red to show the selector can be used.
+   It waits for the hero to settle, and stops for good after the first shift (see site.js). */
+@media (prefers-reduced-motion: no-preference) {
+  .shifter.is-inviting[aria-pressed="false"] [data-gear="S"] { animation: gear-invite 3s ease-in-out 2s infinite; }
+  .shifter.is-inviting[aria-pressed="false"] .gear-gate { animation: gate-invite 3s ease-in-out 2s infinite; }
+}
+@keyframes gear-invite {
+  0%, 60%, 100% { color: var(--gate-off); text-shadow: none; }
+  28% { color: #ff2a45; text-shadow: 0 0 9px rgba(255, 42, 69, 0.9); }
+}
+@keyframes gate-invite {
+  0%, 60%, 100% { border-color: var(--gate-line); }
+  28% { border-color: rgba(255, 42, 69, 0.8); }
+}
+
+/* the selector itself */
+.lever {
+  flex: none;
+  width: 2.5rem;
+  height: 3.65rem;
+  overflow: visible;
+}
+
+.lever-frame { fill: #161616; stroke: url(#lever-trim); stroke-width: 1.8; }
+.lever-boot { fill: url(#lever-boot); }
+.lever-folds { fill: none; stroke: #1a1a1a; stroke-width: 0.9; stroke-linecap: round; }
+.lever-folds-lit { fill: none; stroke: rgba(255, 255, 255, 0.24); stroke-width: 0.55; stroke-linecap: round; }
+
+/* red ambient light around the boot, only in Sport */
+.lever-glow {
+  fill: none;
+  stroke: #ff2a45;
+  stroke-width: 0.9;
+  opacity: 0;
+  filter: drop-shadow(0 0 1.5px #ff2a45);
+  transition: opacity 0.4s var(--ease) 0.15s;
+}
+.shifter[aria-pressed="true"] .lever-glow { opacity: 0.85; }
+
+.lever-shadow { fill: #000; opacity: 0.75; filter: blur(1.4px); }
+.lever-knob { fill: url(#lever-knob); }
+.lever-edge { fill: none; stroke: url(#lever-trim); stroke-width: 0.9; stroke-opacity: 0.85; }
+/* perforation dots: light enough to give the black grip a visible texture */
+.lever-perf { fill: url(#lever-perf); }
+#lever-perf circle { fill: rgba(255, 255, 255, 0.34); }
+.lever-shine { fill: url(#lever-shine); }
+.lever-button { fill: url(#lever-button); stroke: #000; stroke-width: 0.5; }
+.lever-button-lit { fill: none; stroke: rgba(255, 255, 255, 0.75); stroke-width: 0.5; stroke-linecap: round; }
+
+/* stitched seam around the grip: quiet silver in Drive, red in Sport */
+.lever-stitch {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.24);
+  stroke-width: 0.7;
+  stroke-dasharray: 1 0.9;
+  transition: stroke 0.4s var(--ease) 0.15s;
+}
+.shifter[aria-pressed="true"] .lever-stitch { stroke: #ff2a45; stroke-width: 0.8; }
+
+/* Pull back from D to S. The easing overshoots slightly, like the lever dropping into its detent. */
+.lever-knob-group {
+  transform-box: view-box;
+  transform: translateY(0);
+  transition: transform 0.5s cubic-bezier(0.5, -0.25, 0.25, 1.45);
+}
+.shifter[aria-pressed="true"] .lever-knob-group { transform: translateY(7px); }
+/* hover or keyboard focus: a nudge toward the other gear */
+.shifter:hover .lever-knob-group,
+.shifter:focus-visible .lever-knob-group { transform: translateY(2px); }
+.shifter[aria-pressed="true"]:hover .lever-knob-group,
+.shifter[aria-pressed="true"]:focus-visible .lever-knob-group { transform: translateY(5px); }
+
+/* Desktop: a taller bar gives the selector room for its detail */
+@media (min-width: 768px) {
+  :root { --bar-h: 4.5rem; }
+  .js .shifter { gap: 0.5rem; height: 4.25rem; }
+  .gear-gate { width: 1.75rem; height: 3.05rem; padding: 0.48rem 0; border-radius: 0.6rem; }
+  .gear { font-size: 0.9375rem; }
+  .lever { width: 2.85rem; height: 4.15rem; }
+}
+
+/* Tablets: tighten the nav so name, links and selector share one line */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .topbar-inner { gap: 1.25rem; }
+  .nav ul { gap: 1rem; }
+  .nav a { letter-spacing: 0.1em; }
+}
+
+/* Small phones: keep name and selector on one line */
+@media (max-width: 479px) {
+  .topbar-inner { gap: 0.85rem; }
+  .brand { letter-spacing: 0.1em; }
+  .js .shifter { gap: 0.3rem; height: 3.4rem; }
+  .gear-gate { width: 1.4rem; height: 2.4rem; padding: 0.36rem 0; }
+  .gear { font-size: 0.8125rem; }
+  .lever { width: 2.2rem; height: 3.2rem; }
+}
+
+/* Shift lights: a strip under the bar that fills left to right, then flashes red */
+.shift-lights {
+  position: fixed;
+  top: var(--bar-h);
+  left: 0;
+  right: 0;
+  z-index: 99;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 3px;
+  height: 4px;
+  pointer-events: none;
+  opacity: 0;
+}
+.shift-lights span {
+  background: var(--red);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.shift-lights span:nth-child(-n + 8) { background: #fff; }
+.shift-lights.is-revving { animation: lights-fade 1.35s linear forwards; }
+.shift-lights.is-revving span {
+  animation:
+    light-on 0.09s linear calc(var(--i) * 45ms) forwards,
+    redline 0.2s linear 0.62s forwards;
+}
+@keyframes light-on { to { transform: scaleX(1); } }
+@keyframes redline { to { background: var(--red); } }
+@keyframes lights-fade { 0%, 72% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- Buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-height: 3.25rem;
+  padding: 0.95rem 1.65rem;
+  border: 1px solid transparent;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background-color 0.25s var(--ease), color 0.25s var(--ease), border-color 0.25s var(--ease);
+}
+
+.icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: square;
+  transition: transform 0.3s var(--ease);
+}
+.btn:hover .icon,
+.btn:focus-visible .icon { transform: translateX(4px); }
+.btn:hover .icon--out,
+.btn:focus-visible .icon--out { transform: translate(3px, -3px); }
+
+.btn--dark { background: var(--black); color: var(--white); }
+.btn--dark:hover, .btn--dark:focus-visible { background: #333; }
+
+.btn--outline { border-color: var(--black); color: var(--black); }
+.btn--outline:hover, .btn--outline:focus-visible { background: var(--black); color: var(--white); }
+
+.btn--light { background: var(--white); color: var(--black); }
+.btn--light:hover, .btn--light:focus-visible { background: #d9d9d9; }
+
+.btn--outline-light { border-color: var(--white); color: var(--white); }
+.btn--outline-light:hover, .btn--outline-light:focus-visible { background: var(--white); color: var(--black); }
+
+/* ---------- Hero ---------- */
+
+.hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  /* bottom room = trace height + its bottom margin + breathing space */
+  padding: calc(var(--bar-h) + 3rem) 0 calc(var(--trace-h) + var(--trace-gap) + 2.5rem);
+  overflow: hidden;
+  background: var(--black);
+  color: var(--on-dark);
+}
+
+.hero-inner { position: relative; z-index: 1; }
+
+.hero .hero-media {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: var(--trace-gap);
+}
+
+.eyebrow {
+  color: var(--on-dark-muted);
+  font-size: clamp(0.8125rem, 1.1vw, 0.9375rem);
+  font-weight: 600;
+}
+.eyebrow-sep { margin-inline: 0.35em; }
+
+.hero-title {
+  max-width: 13ch;
+  margin-top: 1.25rem;
+  color: var(--on-dark);
+  font-size: clamp(2.75rem, 8vw, 7.5rem);
+  font-stretch: var(--wide);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.025em;
+}
+
+.hero-sub {
+  margin-top: 1.5rem;
+  color: var(--on-dark-muted);
+  font-size: clamp(1.25rem, 1.8vw, 1.625rem);
+  font-stretch: var(--semi-wide);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 2.5rem;
+}
+
+.status-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--red);
+}
+
+/* ---------- Sections ---------- */
+
+.section { padding-block: var(--section-pad); }
+.section--white { background: var(--surface); }
+.section--gray { background: var(--panel); }
+
+.section-label {
+  margin-bottom: clamp(2.5rem, 5vw, 4.5rem);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.section-label::before {
+  content: "";
+  display: block;
+  width: 2.5rem;
+  height: 2px;
+  margin-bottom: 1rem;
+  background: var(--red);
+  transform-origin: left;
+}
+
+.inline-link {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color 0.2s var(--ease);
+}
+.inline-link:hover { text-decoration-color: var(--red); text-decoration-thickness: 2px; }
+
+/* ---------- Footer ---------- */
+
+.footer {
+  padding: clamp(5rem, 11vw, 9rem) 0 2rem;
+  background: var(--black);
+  color: var(--on-dark);
+}
+
+/* Contact links: large, white, each with a hairline that turns red on hover */
+.footer-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0 2.5rem;
+  margin-top: clamp(3.5rem, 7vw, 6rem);
+}
+
+.footer-links a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.15rem 0;
+  border-top: 1px solid #4a4a4a;
+  color: var(--on-dark);
+  font-size: clamp(1rem, 0.9rem + 0.45vw, 1.25rem);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  transition: border-color 0.25s var(--ease), color 0.25s var(--ease);
+}
+.footer-links a > span[aria-hidden] {
+  color: var(--red);
+  font-size: 1.25em;
+  letter-spacing: 0;
+  transition: transform 0.3s var(--ease);
+}
+.footer-links a:hover,
+.footer-links a:focus-visible { border-top-color: var(--red); }
+.footer-links a:hover > span[aria-hidden],
+.footer-links a:focus-visible > span[aria-hidden] { transform: translate(3px, -3px); }
+
+.footer-legal {
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--hair-dark);
+  color: #a6a6a6;
+  font-size: var(--fs-small);
+}
+
+/* ---------- Motion (only with JS and when motion is welcome) ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .js .hero-inner > * {
+    opacity: 0;
+    transform: translateY(24px);
+    animation: rise 0.9s var(--ease) forwards;
+  }
+  .js .hero-inner > :nth-child(2) { animation-delay: 0.08s; }
+  .js .hero-inner > :nth-child(3) { animation-delay: 0.16s; }
+  .js .hero-inner > :nth-child(n + 4) { animation-delay: 0.24s; }
+
+  .js [data-reveal] {
+    opacity: 0;
+    transform: translateY(32px);
+    transition: opacity 0.9s var(--ease), transform 0.9s var(--ease);
+  }
+  .js [data-reveal].is-in { opacity: 1; transform: none; }
+
+  .js .section-label::before { transform: scaleX(0); transition: transform 0.8s var(--ease) 0.1s; }
+  .js .section-label.is-in::before { transform: scaleX(1); }
+
+  /* line drawings trace themselves once. The offset is inherited through a custom
+     property: Chrome doesn't restyle SVG children for "[pathLength]" when only the
+     parent's class changes, but it always propagates inherited values. */
+  .js .draw { --dash-offset: 1; }
+  .js .draw.is-in { --dash-offset: 0; }
+  .js .draw [pathLength] {
+    stroke-dasharray: 1;
+    stroke-dashoffset: var(--dash-offset);
+    transition: stroke-dashoffset 1.8s var(--ease) 0.2s;
+  }
+}
+
+@keyframes rise { to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* ---------- Sport mode: dark performance theme, brighter red ---------- */
+
+[data-mode="sport"] {
+  --surface: #0b0b0b;
+  --panel: #151515;
+  --hair: #262626;
+  --hair-strong: #363636;
+  --ink: #fff;
+  --body: #d4d4d4;           /* on surface 13.6:1 */
+  --muted: #a8a8a8;          /* on surface 8.4:1, on panel 7.7:1 */
+  --ghost: #2c2c2c;
+  --red: #ff2a45;            /* brighter for dark grounds, 5.3:1 */
+  --red-fill: #d4002a;       /* button fill: white text on it is 5.5:1 */
+  --rule: var(--red);
+  --stroke: #e6e6e6;
+  --faint: #6b6b6b;
+  --dash: #4a4a4a;
+}
+
+[data-mode="sport"] .topbar.is-solid { border-bottom-color: var(--red); }
+
+[data-mode="sport"] .btn--dark,
+[data-mode="sport"] .btn--light { background: var(--red-fill); color: #fff; }
+[data-mode="sport"] .btn--dark:hover, [data-mode="sport"] .btn--dark:focus-visible,
+[data-mode="sport"] .btn--light:hover, [data-mode="sport"] .btn--light:focus-visible { background: #a8001f; }
+[data-mode="sport"] .btn--outline { border-color: #fff; color: #fff; }
+[data-mode="sport"] .btn--outline:hover, [data-mode="sport"] .btn--outline:focus-visible { background: #fff; color: #000; }
+
+[data-mode="sport"] .section-label::before { width: 4rem; }
+
+/* while shifting, colors cross-fade instead of snapping (the knob keeps its own motion) */
+html.mode-shifting *:not(.shifter, .shifter *),
+html.mode-shifting *::before,
+html.mode-shifting *::after {
+  transition: background-color 0.5s var(--ease), color 0.5s var(--ease), border-color 0.5s var(--ease),
+              fill 0.5s var(--ease), stroke 0.5s var(--ease) !important;
+}
