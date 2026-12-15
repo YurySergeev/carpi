@@ -95,7 +95,7 @@ python analyze_drives.py logs --open   # HTML report per drive + index with comp
 python -m carpi_app                    # interactive analyzer at http://127.0.0.1:8050 (see carpi_app/README.md)
 ```
 
-To publish a drive to the [viewer](https://yurysergeev.github.io/carpi/), copy it into `data/` with its day folder (`data/2026-09-26/drive-231349.csv`, since file names repeat across days), add an entry to [`data/drives.toml`](data/drives.toml) with `file = "2026-09-26/drive-231349.csv"`, and push. A GitHub Action tests the analysis, builds the page and deploys it. For a quick summary in the terminal: `python analysis/carpi_analysis.py <drive.csv>`.
+To publish a drive to the [viewer](https://yurysergeev.github.io/carpi/), copy it into `data/` with its day folder (`data/2026-09-26/drive-231349.csv`, since file names repeat across days), add an entry to [`data/drives.toml`](data/drives.toml) with `file = "2026-09-26/drive-231349.csv"`, and push. A GitHub Action tests the analysis, builds the page and deploys it. The page's story (the totals, the finding and the checks) comes from every drive published to `carpi-live`, so the Action also rebuilds it daily. For a quick summary in the terminal: `python analysis/carpi_analysis.py <drive.csv>`.
 
 ## First results
 

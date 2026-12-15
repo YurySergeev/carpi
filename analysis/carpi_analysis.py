@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-carpi_analysis.py - summarize one CarPi drive CSV.
+carpi_analysis.py - summarize CarPi drive CSVs: one drive, or every drive at once (fleet).
 
 Used by build_site.py for the drive viewer, and on its own as a quick report:
     python analysis/carpi_analysis.py data/drive-2026-09-25_203526.csv
@@ -9,8 +9,11 @@ The wall-clock `time` column is never used: it can be wrong until NTP syncs, and
 the published site shouldn't reveal when the car was driven. Everything runs on
 `elapsed_s`.
 """
+import datetime
 import io
+import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +24,7 @@ REQUIRED = ["elapsed_s", "rpm", "speed_kph", "stft_pct", "ltft_pct", "coolant_c"
 KPH_TO_MPH = 0.621371
 KPA_PER_PSI = 6.895
 RUNNING_RPM = 400
+COLD_RUN_MIN = 10       # minutes: a shorter run may end before the engine warms up
 BANDS = [("Idle, under 1,000", 0, 1000), ("1,000–1,800", 1000, 1800),
          ("1,800–2,500", 1800, 2500), ("2,500 and up", 2500, math.inf)]
 # trace column -> decimals
@@ -176,17 +180,25 @@ def sensor_checks(df):
         f"{rpm:.0f} rpm" if rpm is not None else "no warm idle",
         650 <= rpm <= 950 if rpm is not None else None))
 
-    volts = _median(df, "volts", running)
+    volts = df.loc[running, "volts"].dropna() if "volts" in df else pd.Series(dtype=float)
+    if volts.empty:
+        measured, ok = "no data", None
+    else:
+        v_med, v_peak = float(volts.median()), float(volts.max())
+        measured, ok = f"{v_med:.1f} V median, {v_peak:.1f} V peak", v_peak >= 13.5 and v_med >= 12.2
     checks.append(_check(
-        "Charging", "Alternator 13.5–14.8 V while running",
-        f"{volts:.1f} V median" if volts is not None else "no data",
-        13.5 <= volts <= 14.8 if volts is not None else None))
+        "Charging", "Alternator charges (peak ≥ 13.5 V); smart charging can rest near 12.5–13 V",
+        measured, ok))
 
     coolant = _num(df["coolant_c"].max())
-    checks.append(_check(
-        "Coolant", "Thermostat holds about 95–105 °C at light load",
-        f"{coolant:.0f} °C peak" if coolant is not None else "no data",
-        85 <= coolant <= 110 if coolant is not None else None))
+    ran_min = float(_dt(df)[running].sum()) / 60
+    if coolant is None:
+        measured, ok = "no data", None
+    elif coolant < 85 and ran_min < COLD_RUN_MIN:
+        measured, ok = f"never warmed up ({coolant:.0f} °C peak)", None   # too short to judge
+    else:
+        measured, ok = f"{coolant:.0f} °C peak", 85 <= coolant <= 110
+    checks.append(_check("Coolant", "Thermostat holds about 95–105 °C at light load", measured, ok))
 
     o2, o2trim = _median(df, "o2s2_v", steady), _median(df, "lt_o2s2_trim_pct", steady)
     ok = None if None in (o2, o2trim) else (0.6 <= o2 <= 0.9 and abs(o2trim) <= 3)
@@ -194,6 +206,107 @@ def sensor_checks(df):
         "Catalyst", "Steady downstream O2 voltage, trim near zero",
         f"{o2:.2f} V, {o2trim:+.1f}% trim" if ok is not None else "no data", ok))
     return checks
+
+
+# ---------- every drive at once (the viewer's story) ----------
+
+# Drive groups by the tag set on the phone page: a listed tag goes to that group, any other tag
+# (baseline, none) to the first. A point's group in fleet() is its index in this list.
+GROUPS = [("Before PCV repair", ()), ("After PCV repair", ("post-pcv",))]
+MIN_ROWS = 10       # shorter logs are a key-on without a drive; publish.py leaves them out too
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+NAME_DATE = re.compile(r"drive-(\d{4}-\d{2}-\d{2})_")    # drive-2026-09-25_203526.csv (older logger)
+
+
+def _iso_date(text):
+    """'2026-11-04' -> '2026-11-04'; not a real date -> None."""
+    if not DAY.fullmatch(text):
+        return None
+    try:
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError:   # 2026-13-45
+        return None
+
+
+def drive_meta(csv):
+    """The drive's .json sidecar as a dict; {} when it's missing, empty or not a JSON object."""
+    try:
+        meta = json.loads(Path(csv).with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def drive_date(csv, meta):
+    """The day a drive was logged, never the time: the corrected start, else the start, else the
+    file name (2026-11-04/drive-210710.csv or drive-2026-09-25_203526.csv). None if none has a date."""
+    for key in ("start_corrected", "start"):
+        if isinstance(meta.get(key), str) and (day := _iso_date(meta[key][:10])):
+            return day
+    csv = Path(csv)
+    if m := NAME_DATE.match(csv.name):
+        return _iso_date(m.group(1))
+    return _iso_date(csv.parent.name)
+
+
+def group_index(tag):
+    for i, (_, tags) in enumerate(GROUPS):
+        if tag in tags:
+            return i
+    return 0
+
+
+def fleet(paths):
+    """The viewer's story from every drive: totals, fuel trim by rpm band pooled per group (each
+    drive's band weighted by its time in the band), one idle-trim point per drive, and every sensor
+    check tallied. A drive that can't be analyzed (missing columns, under MIN_ROWS rows, no date) is
+    skipped and counted. Dates only, never a time of day."""
+    totals = {"drives": 0, "skipped": 0, "miles": 0.0, "hours": 0.0, "samples": 0, "latest": None}
+    counts = [{"drives": 0, "miles": 0.0} for _ in GROUPS]
+    pooled = [[[0.0, 0.0] for _ in BANDS] for _ in GROUPS]    # per group, per band: [sum trim x s, sum s]
+    points, checks = [], {}
+    for path in sorted(Path(p) for p in paths):
+        meta = drive_meta(path)
+        day = drive_date(path, meta)
+        try:
+            if day is None:
+                raise DriveError(f"{path.name}: no date")
+            df = load_drive(path)
+            if len(df) < MIN_ROWS:
+                raise DriveError(f"{path.name}: under {MIN_ROWS} rows")
+        except DriveError:
+            totals["skipped"] += 1
+            continue
+        bands = trim_bands(df, steady=True)
+        s = summarize(df, bands)
+        g = group_index(meta.get("tag"))
+        totals["drives"] += 1
+        totals["miles"] += s["distance_mi"]
+        totals["hours"] += s["duration_s"] / 3600
+        totals["samples"] += s["samples"]
+        totals["latest"] = max(totals["latest"] or day, day)
+        counts[g]["drives"] += 1
+        counts[g]["miles"] += s["distance_mi"]
+        for acc, b in zip(pooled[g], bands):
+            if b["total_pct"] is not None:
+                acc[0] += b["total_pct"] * b["seconds"]
+                acc[1] += b["seconds"]
+        if s["idle_trim_pct"] is not None:
+            points.append([day, round(s["idle_trim_pct"], 2), g, round(s["duration_s"] / 60)])
+        for c in sensor_checks(df):
+            t = checks.setdefault(c["name"], {"name": c["name"], "reference": c["reference"],
+                                              "passed": 0, "failed": 0, "not_run": 0})
+            t[{True: "passed", False: "failed", None: "not_run"}[c["pass"]]] += 1
+    totals["miles"] = round(totals["miles"], 1)
+    totals["hours"] = round(totals["hours"], 1)
+    groups = [{
+        "label": label, "drives": n["drives"], "miles": round(n["miles"], 1),
+        "bands": [{"label": band[0], "seconds": round(sec, 1),
+                   "total_pct": round(trim / sec, 2) if sec > 0 else None}
+                  for band, (trim, sec) in zip(BANDS, acc)],
+    } for (label, _), n, acc in zip(GROUPS, counts, pooled)]
+    points.sort(key=lambda p: p[0])
+    return {"totals": totals, "groups": groups, "points": points, "checks": list(checks.values())}
 
 
 def trace(df):

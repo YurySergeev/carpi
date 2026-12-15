@@ -5,10 +5,13 @@ build_site.py - build the drive viewer into _site/ for GitHub Pages.
 Reads the curated drive list in data/drives.toml, analyzes each CSV, and writes
   _site/data/drives.json   every drive's title, summary and sensor checks (+ "upcoming")
   _site/data/<id>.json     one drive's 1-second trace and fuel-trim bands
+  _site/data/all.json      the story from every drive: totals, pooled fuel trim,
+                           idle trim by date, check tallies
 next to a copy of web/. Exits non-zero with a clear message on any bad input, so
-the GitHub Action never deploys a half-built site.
+the GitHub Action never deploys a half-built site. Without --all-drives the story
+is told from the curated drives, so local builds and tests need no network.
 
-    python analysis/build_site.py [--out _site]
+    python analysis/build_site.py [--out _site] [--all-drives carpi-live/drives]
 """
 import argparse
 import datetime
@@ -88,11 +91,26 @@ def _check_out_dir(out_dir, sources):
         raise BuildError(f"--out {out_dir} is not a previous build (no {BUILD_MARKER}); refusing to delete it")
 
 
-def build(manifest, web_dir, out_dir):
+def drive_csvs(folder):
+    """Every drive CSV under a folder of published drives (a carpi-live clone's drives/)."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise BuildError(f"--all-drives {folder}: not a folder")
+    paths = sorted(folder.glob("**/drive-*.csv"))
+    if not paths:
+        raise BuildError(f"--all-drives {folder}: no drive-*.csv files")
+    return paths
+
+
+def build(manifest, web_dir, out_dir, all_drives=None):
     doc = read_manifest(manifest)
     drives = validate_drives(doc, Path(manifest))
     out_dir = Path(out_dir)
-    _check_out_dir(out_dir, [Path(web_dir), Path(manifest).parent])
+    _check_out_dir(out_dir, [Path(web_dir), Path(manifest).parent] + ([Path(all_drives)] if all_drives else []))
+    # the story from every published drive, or from the curated ones (offline builds and tests)
+    story = ca.fleet(drive_csvs(all_drives) if all_drives else [d["csv"] for d in drives])
+    if not story["totals"]["drives"]:
+        raise BuildError("no drive could be analyzed for the story")
     if out_dir.exists():
         shutil.rmtree(out_dir)
     shutil.copytree(web_dir, out_dir)
@@ -113,6 +131,7 @@ def build(manifest, web_dir, out_dir):
                     {"trace": result["trace"], "bands": result["bands"]})
     _write_json(out_dir / "data" / "drives.json",
                 {"drives": index, "upcoming": doc.get("upcoming", "")})
+    _write_json(out_dir / "data" / "all.json", story)
     return index
 
 
@@ -121,12 +140,16 @@ def main():
     ap.add_argument("--manifest", default=REPO / "data" / "drives.toml", type=Path)
     ap.add_argument("--web", default=REPO / "web", type=Path)
     ap.add_argument("--out", default=REPO / "_site", type=Path)
+    ap.add_argument("--all-drives", type=Path, metavar="DIR",
+                    help="tell the story from every drive in DIR (a carpi-live clone's drives/); default: the curated drives")
     args = ap.parse_args()
     try:
-        index = build(args.manifest, args.web, args.out)
+        index = build(args.manifest, args.web, args.out, args.all_drives)
     except BuildError as e:
         sys.exit(f"build failed: {e}")
-    print(f"built {len(index)} drive(s) -> {args.out}")
+    totals = json.loads((args.out / "data" / "all.json").read_text(encoding="utf-8"))["totals"]
+    print(f"built {len(index)} drive(s) and the story from {totals['drives']} "
+          f"({totals['skipped']} skipped) -> {args.out}")
 
 
 if __name__ == "__main__":

@@ -28,7 +28,8 @@ def _manifest(tmp_path, *entries):
     return path
 
 
-PRE_PCV = ["2026-09-25-baseline", "2026-09-26-cold-start", "2026-09-26-first-pull"]
+PRE_PCV = ["2026-09-25-baseline", "2026-09-26-cold-start", "2026-09-26-first-pull",
+           "2026-10-30-idle-warm-up", "2026-11-01-highway", "2026-11-02-second-pull"]
 
 
 def test_manifest_loads_real_file():
@@ -78,7 +79,7 @@ def test_build_writes_index_drive_json_and_web(tmp_path):
     assert site["upcoming"] == "After PCV repair"
     index = site["drives"]
     assert [d["id"] for d in index] == PRE_PCV
-    assert [d["group"] for d in index] == ["Before PCV repair"] * 3
+    assert [d["group"] for d in index] == ["Before PCV repair"] * len(PRE_PCV)
     assert index[0]["summary"]["samples"] == 9944
     assert index[1]["summary"]["peak_boost_psi"] < index[2]["summary"]["peak_boost_psi"]
     assert len(index[0]["checks"]) == 7
@@ -87,6 +88,9 @@ def test_build_writes_index_drive_json_and_web(tmp_path):
     drive = json.loads((out / "data" / "2026-09-25-baseline.json").read_text(encoding="utf-8"))
     assert set(drive) == {"trace", "bands"}
     assert set(drive["bands"]) == {"steady", "all"}
+    story = json.loads((out / "data" / "all.json").read_text(encoding="utf-8"))
+    assert set(story) == {"totals", "groups", "points", "checks"}
+    assert (story["totals"]["drives"], story["totals"]["skipped"]) == (len(PRE_PCV), 0)   # the curated drives
     assert (out / "index.html").exists()
 
 
@@ -119,7 +123,7 @@ def test_build_output_is_strict_json_without_wall_clock(tmp_path):
     out = tmp_path / "_site"
     bs.build(REPO / "data" / "drives.toml", REPO / "web", out)
     files = list((out / "data").glob("*.json"))
-    assert len(files) == 4   # drives.json + one per published drive
+    assert len(files) == len(PRE_PCV) + 2   # drives.json, all.json, one per drive
     for path in files:
         text = path.read_text(encoding="utf-8")
         assert "NaN" not in text and "Infinity" not in text
@@ -162,6 +166,50 @@ def test_build_replaces_its_own_previous_output(tmp_path):
     bs.build(manifest, web, out)
     assert not (out / "stale.txt").exists()
     assert (out / "index.html").exists()
+
+
+# ---------- the story from every published drive (--all-drives) ----------
+
+def test_story_from_a_folder_of_published_drives(tmp_path):
+    manifest, web = _site_sources(tmp_path)
+    drives = tmp_path / "carpi-live" / "drives"
+    (drives / "2026-09-25").mkdir(parents=True)
+    shutil.copy(BASELINE, drives / BASELINE.name)                          # older file name, top level
+    shutil.copy(BASELINE.with_suffix(".json"), drives / BASELINE.with_suffix(".json").name)
+    shutil.copy(BASELINE, drives / "2026-09-25" / "drive-203526.csv")      # day folder, no sidecar
+    (drives / "2026-09-25" / "drive-203527.csv").write_text("time,elapsed_s\n", encoding="utf-8")   # can't be analyzed
+    out = tmp_path / "_site"
+    bs.build(manifest, web, out, all_drives=drives)
+    text = (out / "data" / "all.json").read_text(encoding="utf-8")
+    story = json.loads(text)
+    assert (story["totals"]["drives"], story["totals"]["skipped"]) == (2, 1)
+    assert [p[0] for p in story["points"]] == ["2026-09-25", "2026-09-25"]
+    assert wall_clock_leaks(text) == []
+
+
+def test_story_needs_drive_files_in_the_folder(tmp_path):
+    manifest, web = _site_sources(tmp_path)
+    (tmp_path / "drives").mkdir()
+    with pytest.raises(bs.BuildError, match="no drive-"):
+        bs.build(manifest, web, tmp_path / "_site", all_drives=tmp_path / "drives")
+
+
+def test_story_needs_a_drive_that_opens(tmp_path):
+    manifest, web = _site_sources(tmp_path)
+    drives = tmp_path / "drives"
+    drives.mkdir()
+    (drives / "drive-2026-09-25_000000.csv").write_text("time,elapsed_s\n", encoding="utf-8")
+    with pytest.raises(bs.BuildError, match="story"):
+        bs.build(manifest, web, tmp_path / "_site", all_drives=drives)
+
+
+def test_build_refuses_out_dir_inside_the_drives_folder(tmp_path):
+    manifest, web = _site_sources(tmp_path)
+    drives = tmp_path / "drives"
+    drives.mkdir()
+    shutil.copy(BASELINE, drives / BASELINE.name)
+    with pytest.raises(bs.BuildError, match="overlaps"):
+        bs.build(manifest, web, drives / "_site", all_drives=drives)
 
 
 # ---------- dates must be real calendar dates (the page formats them) ----------

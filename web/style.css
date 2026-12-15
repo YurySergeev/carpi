@@ -40,6 +40,8 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+/* two columns on a phone: scale with the screen so a sample count in the millions fits */
+@media (max-width: 479px) { .total dd { font-size: 6vw; } }
 
 .hero-line { width: 100%; height: var(--line-h); overflow: visible; }
 .hero-line .line { fill: none; stroke: #6e6e6e; stroke-width: 1.5; stroke-linejoin: round; }
@@ -115,6 +117,19 @@ a.timeline-step:hover,
 a.timeline-step:focus-visible { background: var(--ink); color: var(--surface); }
 .timeline-step.is-pending { border-style: dashed; border-color: var(--faint); color: var(--muted); font-weight: 500; }
 .timeline-count { font-family: var(--mono); font-weight: 400; }
+
+/* ---------- Idle fuel trim, drive by drive (the finding) ---------- */
+
+.idle-chart { margin-top: clamp(2.5rem, 5vw, 3.5rem); }
+.idle-plot { display: block; width: 100%; overflow: visible; }
+.idle-plot .grid { stroke: var(--hair); }
+.idle-plot .zero { stroke: var(--faint); stroke-dasharray: 4 4; }
+.idle-plot .tick { fill: var(--muted); font-family: var(--mono); font-size: 12px; }
+.idle-plot .dot { fill: var(--red); fill-opacity: 0.75; }
+.idle-plot .dot--after { fill: var(--ink); }
+.idle-plot .dot:hover { fill-opacity: 1; stroke: var(--ink); stroke-width: 1.5; }
+.idle-plot .pending { fill: none; stroke: var(--faint); stroke-dasharray: 4 4; }
+.idle-plot .pending-label { fill: var(--muted); font-size: 12px; font-weight: 600; }
 
 /* ---------- Fuel-trim bands (the finding and the explorer) ---------- */
 
@@ -229,6 +244,7 @@ a.timeline-step:focus-visible { background: var(--ink); color: var(--surface); }
 .check-icon.fail { color: var(--ink); }
 .check-icon.skip { color: var(--muted); }
 .check--fail .check-name::after { content: " · failed"; color: var(--red); }
+.check-failed { color: var(--red); }
 .check-body > span { display: block; }
 .check-name { color: var(--ink); font-weight: 600; }
 .check-measured { color: var(--ink); font-family: var(--mono); font-size: var(--fs-small); }

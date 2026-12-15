@@ -145,3 +145,56 @@ def test_garbage_value_does_not_turn_a_column_into_text(tmp_path):
     df = ca.load_drive(_raw(tmp_path, HEADER + GOOD + "t,5.0,8#0,36,2,3,90,1.0,98,98\n"))
     assert df["rpm"].dtype.kind == "f"
     assert ca.summarize(df)["max_rpm"] == 800
+
+
+# ---------- the refined Coolant and Charging rules ----------
+
+def _idle(n, step=0.1, coolant=90, rpm=800):
+    return [[i * step, rpm, 0, 2.0, 3.0, coolant, 1.0, 98, 98] for i in range(n)]
+
+
+def _checks(tmp_path, rows, **extra):
+    """Sensor checks by name for a synthetic drive; extra columns as name=list of values."""
+    df = _frame(rows)
+    for col, values in extra.items():
+        df[col] = values
+    return {c["name"]: c for c in ca.sensor_checks(ca.load_drive(_write(tmp_path, df)))}
+
+
+def test_coolant_short_cold_drive_is_not_run(tmp_path):
+    c = _checks(tmp_path, _idle(60, coolant=40))["Coolant"]              # 6 s of running at 40 °C
+    assert c["pass"] is None
+    assert c["measured"] == "never warmed up (40 °C peak)"
+
+
+def test_coolant_long_drive_that_never_warms_fails(tmp_path):
+    c = _checks(tmp_path, _idle(700, step=1.0, coolant=60))["Coolant"]   # 11.6 min running at 60 °C
+    assert c["pass"] is False
+    assert c["measured"] == "60 °C peak"
+
+
+def test_coolant_short_warm_drive_passes(tmp_path):
+    assert _checks(tmp_path, _idle(60, coolant=92))["Coolant"]["pass"] is True
+
+
+def test_coolant_cold_with_the_engine_off_is_not_run(tmp_path):
+    assert _checks(tmp_path, _idle(700, step=1.0, coolant=20, rpm=0))["Coolant"]["pass"] is None
+
+
+def test_charging_passes_with_smart_charging(tmp_path):
+    c = _checks(tmp_path, _idle(50), volts=[12.8] * 40 + [14.4] * 10)["Charging"]
+    assert c["pass"] is True
+    assert c["measured"] == "12.8 V median, 14.4 V peak"
+
+
+def test_charging_fails_on_a_low_median(tmp_path):
+    assert _checks(tmp_path, _idle(50), volts=[12.0] * 40 + [14.4] * 10)["Charging"]["pass"] is False
+
+
+def test_charging_fails_when_it_never_charges(tmp_path):
+    assert _checks(tmp_path, _idle(50), volts=[13.2] * 50)["Charging"]["pass"] is False
+
+
+def test_charging_not_run_while_the_engine_is_off(tmp_path):
+    c = _checks(tmp_path, _idle(50, rpm=0), volts=[12.6] * 50)["Charging"]
+    assert c["pass"] is None and c["measured"] == "no data"

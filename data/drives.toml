@@ -36,3 +36,33 @@ date    = 2026-09-26
 tag     = "baseline"
 note    = "The first hard acceleration, plus 15 minutes of warm idle."
 finding = "Boost hit 21.0 psi at 3,276 rpm with fueling right on target, but timing dropped to −7° at the peak. Standard OBD can't tell planned timing from knock retard; per-cylinder knock data will. Idle fuel trim here is +7.8%."
+
+[[drive]]
+id      = "2026-10-30-idle-warm-up"
+file    = "2026-10-30/drive-171219.csv"
+title   = "Idle warm-up"
+group   = "Before PCV repair"
+date    = 2026-10-30
+tag     = "baseline"
+note    = "Parked the whole time: a cold engine warming up at idle."
+finding = "From 15 °C, the coolant reached 80 °C about 8 minutes after the engine started, compared with under 6 minutes while driving. Once warm, idle fuel trim settles at +5.5%."
+
+[[drive]]
+id      = "2026-11-01-highway"
+file    = "2026-11-01/drive-184701.csv"
+title   = "Highway"
+group   = "Before PCV repair"
+date    = 2026-11-01
+tag     = "baseline"
+note    = "An hour on the highway and around town, up to 75 mph."
+finding = "35 miles at up to 75 mph. Above idle, fuel trim stays within +2.3% in every band; the extra fuel shows up only at idle (+3.1% on this drive)."
+
+[[drive]]
+id      = "2026-11-02-second-pull"
+file    = "2026-11-02/drive-105203.csv"
+title   = "Second pull"
+group   = "Before PCV repair"
+date    = 2026-11-02
+tag     = "baseline"
+note    = "A second hard pull, plus 31 miles of mixed driving."
+finding = "Boost reached 18.9 psi at 3,618 rpm, and timing held at −4° at the peak, compared with −7° on the first pull. Fuel trim stays under 1% above idle."

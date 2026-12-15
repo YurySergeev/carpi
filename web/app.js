@@ -27,6 +27,8 @@ const num = (v, digits = 0) =>
   new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
 const signed = (v, digits = 1) => (v > 0 ? "+" : v < 0 ? "−" : "") + num(Math.abs(v), digits);
 const plural = (n, word) => `${num(n)} ${word}${n === 1 ? "" : "s"}`;
+const sum = (items, value) => items.reduce((total, item) => total + value(item), 0);
+const fmtSpan = (s) => (s >= 3600 ? `${num(s / 3600, 1)} h` : `${num(s)} s`);
 const fmtDate = (iso) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -43,6 +45,7 @@ const el = (tag, attrs = {}, ...children) => {
 
 const state = {
   site: null,          // drives.json
+  all: null,           // all.json: the story from every drive; null = the curated drives tell it
   cache: new Map(),    // id -> per-drive json, once it has loaded
   pending: new Map(),  // id -> its request, so the story and the explorer fetch a drive once
   driveId: null,
@@ -66,6 +69,19 @@ function loadDrive(id) {
       (err) => { state.pending.delete(id); throw err; }));   // a later click can retry
   }
   return state.pending.get(id);
+}
+
+// all.json, the story from every published drive. Missing or malformed: null, and the
+// curated drives tell the story as before (no error shown; the explorer doesn't need it).
+async function loadStory() {
+  try {
+    const all = await getJSON("data/all.json");
+    const ok = all?.totals?.drives > 0 && [all.groups, all.points, all.checks].every(Array.isArray);
+    return ok ? all : null;
+  } catch (err) {
+    console.warn("Telling the story from the featured drives:", err);
+    return null;
+  }
 }
 
 const currentMeta = () => state.site.drives.find((d) => d.id === state.driveId);
@@ -122,7 +138,7 @@ function bandRows(bands, scaleBands) {
         style: `left:${left}%;width:${Math.max(w, 0.6)}%` }));
     }
     return el("div", { class: `band${v == null ? " band--empty" : ""}` },
-      el("div", { class: "band-label" }, `${b.label} rpm`, el("small", { text: `${num(b.seconds)} s in band` })),
+      el("div", { class: "band-label" }, `${b.label} rpm`, el("small", { text: `${fmtSpan(b.seconds)} in band` })),
       track,
       el("div", { class: "band-value", text: v == null ? "no data" : `${signed(v)}%` }));
   });
@@ -139,6 +155,22 @@ function checkItem(c) {
       el("span", { class: "check-ref", text: c.reference })));
 }
 
+// One check across every drive: on how many of the drives it could run on it passed
+function tallyItem(c) {
+  const ran = c.passed + c.failed;
+  const [mark, kind, label] = ran === 0 ? ["–", " skip", "not run"]
+    : c.failed ? ["✕", " fail", `failed on ${plural(c.failed, "drive")}`] : ["✓", "", "passed on every drive"];
+  const measured = ran === 0 ? "No drive had the data for it"
+    : `${num(c.passed)} of ${plural(ran, "drive")}` + (c.not_run ? ` · ${num(c.not_run)} not run` : "");
+  return el("li", { class: "check" },
+    el("span", { class: `check-icon${kind}`, role: "img", "aria-label": label, text: mark }),
+    el("div", { class: "check-body" },
+      el("span", { class: "check-name" }, c.name,
+        c.failed ? el("span", { class: "check-failed", text: ` · ${num(c.failed)} failed` }) : null),
+      el("span", { class: "check-measured", text: measured }),
+      el("span", { class: "check-ref", text: c.reference })));
+}
+
 // ---------- story ----------
 
 function setTotal(id, text) {
@@ -147,21 +179,31 @@ function setTotal(id, text) {
   dd.dataset.value = text;   // site.js counts up to this when shifting into Sport
 }
 
-function renderTotals() {
+// The story's numbers: every drive when all.json loaded, else the curated drives
+function storyNumbers() {
+  if (state.all) {
+    const { totals, checks } = state.all;
+    const passed = sum(checks, (c) => c.passed);
+    return { drives: totals.drives, miles: totals.miles, samples: totals.samples, latest: totals.latest,
+      passed, total: passed + sum(checks, (c) => c.failed), notRun: sum(checks, (c) => c.not_run) };
+  }
   const drives = state.site.drives;
-  const { passed, total } = checkTally(drives);
-  setTotal("total-drives", num(drives.length));
-  setTotal("total-miles", `${num(drives.reduce((sum, d) => sum + d.summary.distance_mi, 0), 1)} mi`);
-  setTotal("total-samples", num(drives.reduce((sum, d) => sum + d.summary.samples, 0)));
-  setTotal("total-checks", `${passed}/${total}`);
+  return { drives: drives.length, miles: sum(drives, (d) => d.summary.distance_mi),
+    samples: sum(drives, (d) => d.summary.samples), latest: drives.map((d) => d.date).sort().at(-1),
+    ...checkTally(drives) };
 }
 
-function renderStatus() {
-  const drives = state.site.drives;
-  const latest = drives.map((d) => d.date).sort().at(-1);
-  const miles = drives.reduce((sum, d) => sum + d.summary.distance_mi, 0);
-  $("status-text").textContent =
-    `${plural(drives.length, "drive")} published · ${num(miles, 1)} mi logged · latest ${fmtDate(latest)}`;
+function renderTotals(n) {
+  setTotal("total-drives", num(n.drives));
+  setTotal("total-miles", `${num(n.miles, n.miles >= 100 ? 0 : 1)} mi`);
+  setTotal("total-samples", num(n.samples));
+  setTotal("total-checks", `${n.passed}/${n.total}`);
+}
+
+function renderStatus(n) {
+  $("status-text").textContent = state.all
+    ? `${plural(n.drives, "drive")} logged · ${num(n.miles)} mi · latest ${fmtDate(n.latest)}`
+    : `${plural(n.drives, "drive")} published · ${num(n.miles, 1)} mi logged · latest ${fmtDate(n.latest)}`;
 }
 
 // Scroll to the explorer showing this drive
@@ -188,27 +230,148 @@ function renderTimeline() {
   $("timeline").replaceChildren(...steps.map((s) => el("li", {}, s)));
 }
 
-function renderFinding(meta, drive) {
-  const steady = drive.bands.steady;
-  const idle = meta.summary.idle_trim_pct;
-  if (idle != null) $("finding-idle").textContent = `${signed(idle)}% fuel at idle.`;
-  const driving = steady.slice(1).map((b) => Math.abs(b.total_pct ?? 0));
-  if (driving.length) {
-    const worst = Math.max(...driving);
-    $("finding-driving").textContent =
-      worst < 1 ? "Under 1% while driving." : `${num(worst, 1)}% or less while driving.`;
+// ---------- story: idle fuel trim, drive by drive ----------
+
+const dayNum = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86400000;
+const isoDay = (date) => date.toISOString().slice(0, 10);
+const fmtDay = (iso) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const svgEl = (tag, attrs = {}, text = null) => {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text != null) node.textContent = text;
+  return node;
+};
+
+// Words into lines of at most `width` characters (a longer word gets a line of its own)
+function wrapWords(text, width) {
+  const lines = [];
+  for (const word of text.split(/\s+/)) {
+    const last = lines.at(-1);
+    if (last && last.length + 1 + word.length <= width) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
   }
-  $("evidence-caption").textContent = `${meta.title} drive · fuel trim by engine speed, warm engine`;
-  $("story-bands").replaceChildren(...bandRows(steady, steady));
+  return lines;
 }
 
-function renderStoryChecks(meta) {
-  const { passed, total, notRun } = checkTally(state.site.drives);
+// One dot per drive with a warm idle: x its date, y its idle fuel trim, red before the repair.
+// While the repair is still to come, the right of the chart is held for it. Colors come from
+// CSS classes, so a Drive/Sport shift needs no redraw.
+function renderIdleChart() {
+  const { points, groups } = state.all;
+  const figure = $("idle-chart");
+  const svg = $("idle-plot");
+  const W = figure.clientWidth || 640;
+  const H = W < 640 ? 180 : 240;
+  const pad = { top: 12, right: 8, bottom: 28, left: 40 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+  const waiting = Boolean(state.site.upcoming) && groups.slice(1).every((g) => g.drives === 0);
+  const dataW = waiting ? plotW * (W < 640 ? 0.66 : 0.78) : plotW;
+  const d0 = dayNum(points[0][0]);
+  const d1 = dayNum(points.at(-1)[0]);
+  const x = (iso) => pad.left + (d1 > d0 ? ((dayNum(iso) - d0) / (d1 - d0)) * dataW : dataW / 2);
+  const values = points.map((p) => p[1]);
+  const step = Math.max(...values) - Math.min(0, ...values) > 15 ? 5 : 3;   // 3% lines match the red bands
+  const lo = Math.min(0, Math.floor(Math.min(...values) / step) * step);
+  const hi = Math.max(step, Math.ceil(Math.max(...values) / step) * step);
+  const y = (v) => pad.top + ((hi - v) / (hi - lo)) * plotH;
+  const nodes = [];
+
+  for (let v = lo; v <= hi; v += step) {   // gridlines, the zero line dashed
+    nodes.push(svgEl("line", { class: v === 0 ? "zero" : "grid", x1: pad.left, x2: W - pad.right, y1: y(v), y2: y(v) }));
+    nodes.push(svgEl("text", { class: "tick", x: pad.left - 8, y: y(v) + 4, "text-anchor": "end" }, `${signed(v, 0)}%`));
+  }
+
+  // dates: the 1st of each month, plus the first drive's date when it has room
+  const months = [];
+  const first = new Date(`${points[0][0]}T00:00:00Z`);
+  for (let m = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1)); dayNum(isoDay(m)) <= d1;
+    m.setUTCMonth(m.getUTCMonth() + 1)) months.push(isoDay(m));
+  const ticks = !months.length || x(months[0]) - x(points[0][0]) >= 52 ? [points[0][0], ...months] : months;
+  let lastX = -Infinity;
+  for (const t of ticks) {
+    if (x(t) - lastX < 52) continue;
+    lastX = x(t);
+    nodes.push(svgEl("text", { class: "tick", x: lastX, y: H - 8, "text-anchor": "middle" }, fmtDay(t)));
+  }
+
+  if (waiting) {   // the space held for the drives after the repair
+    const left = pad.left + dataW + 16;
+    const width = W - pad.right - left;
+    const cx = left + width / 2;
+    nodes.push(svgEl("rect", { class: "pending", x: left, y: pad.top, width, height: plotH }));
+    const lines = [...wrapWords(state.site.upcoming, Math.max(6, Math.floor((width - 12) / 7))), "coming soon"];
+    const label = svgEl("text", { class: "pending-label", x: cx, y: pad.top + plotH / 2, "text-anchor": "middle" });
+    lines.forEach((line, i) =>
+      label.append(svgEl("tspan", { x: cx, dy: i ? "1.3em" : `${-(lines.length - 1) * 0.65 + 0.35}em` }, line)));
+    nodes.push(label);
+  }
+
+  const r = W < 640 ? 3 : 3.5;
+  for (const [date, trim, group, minutes] of points) {
+    const dot = svgEl("circle", { class: group ? "dot dot--after" : "dot", cx: x(date).toFixed(1), cy: y(trim).toFixed(1), r });
+    dot.append(svgEl("title", {}, `${fmtDate(date)} · ${signed(trim)}% at idle · ${minutes} min`));
+    nodes.push(dot);
+  }
+
+  const sorted = [...values].sort((a, b) => a - b);
+  const pct = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  svg.setAttribute("aria-label", `Idle fuel trim for ${plural(points.length, "drive")}, ` +
+    `${fmtDay(points[0][0])} to ${fmtDay(points.at(-1)[0])}, mostly between ${signed(pct(0.1), 0)}% and ${signed(pct(0.9), 0)}%` +
+    (waiting ? `. ${state.site.upcoming}: coming soon.` : "."));
+  $("idle-caption").textContent = `Idle fuel trim, drive by drive · ${plural(points.length, "drive")} with a warm idle`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("height", H);
+  svg.replaceChildren(...nodes);
+}
+
+// Show the chart in place of the before/after steps, and redraw it when its width changes
+function watchIdleChart() {
+  $("timeline")?.remove();
+  const figure = $("idle-chart");
+  figure.hidden = false;
+  let width = 0;
+  new ResizeObserver(() => {
+    if (figure.clientWidth === width) return;
+    width = figure.clientWidth;
+    renderIdleChart();
+  }).observe(figure);
+}
+
+// The statement and the bands chart, from fuel trim by rpm band (steady state)
+function renderFinding(bands, caption) {
+  const idle = bands[0].total_pct;
+  if (idle != null) $("finding-idle").textContent = `${signed(idle)}% fuel at idle.`;
+  const driving = bands.slice(1).map((b) => Math.abs(b.total_pct ?? 0));
+  if (driving.length) {
+    const worst = Math.max(...driving);
+    $("finding-driving").textContent = worst < 1 ? "Under 1% while driving."
+      : worst < 1.5 ? "About 1% while driving." : `${num(worst, 1)}% or less while driving.`;
+  }
+  $("evidence-caption").textContent = caption;
+  $("story-bands").replaceChildren(...bandRows(bands, bands));
+}
+
+// The finding from every drive in the first group (before the repair)
+function renderPooledFinding(group) {
+  renderFinding(group.bands, `All ${plural(group.drives, "drive")} before the repair · fuel trim by engine speed, warm engine`);
+  const lead = $("finding-lead");   // absent on a cached older page
+  if (lead) lead.textContent = `Across ${plural(group.drives, "drive")} and ${num(group.miles)} miles, the engine computer adds fuel`;
+}
+
+function renderStoryChecks(n, meta) {
   $("checks-headline").textContent =
-    `${passed} of ${total} checks passed across ${plural(state.site.drives.length, "drive")}` +
-    (notRun ? ` (${num(notRun)} not run)` : "");
-  $("checks-drive").textContent = meta.title;
-  $("story-checks").replaceChildren(...meta.checks.map(checkItem));
+    `${num(n.passed)} of ${num(n.total)} checks passed across ${plural(n.drives, "drive")}` +
+    (n.notRun ? ` (${num(n.notRun)} not run)` : "");
+  const scope = $("checks-scope");   // absent on a cached older page
+  if (state.all) {
+    if (scope) scope.textContent = "Shown here: each check across every drive logged so far. The drives in the explorer below show their own results.";
+    $("story-checks").replaceChildren(...state.all.checks.map(tallyItem));
+  } else {
+    $("checks-drive").textContent = meta.title;
+    $("story-checks").replaceChildren(...meta.checks.map(checkItem));
+  }
 }
 
 // The story drive's speed as one thin line along the bottom of the hero
@@ -454,23 +617,29 @@ function showError(err) {
 }
 
 async function main() {
+  const allRequest = loadStory();   // in parallel with drives.json
   try {
     state.site = await getJSON("data/drives.json");
   } catch (err) {
     showError(err);   // the story text stays; its numbers stay "–"
     return;
   }
+  state.all = await allRequest;
   const story = storyMeta();
-  renderStatus();
-  renderTotals();
-  renderTimeline();
-  renderStoryChecks(story);
+  const numbers = storyNumbers();
+  renderStatus(numbers);
+  renderTotals(numbers);
+  renderStoryChecks(numbers, story);
+  const pooled = state.all?.groups[0]?.drives ? state.all.groups[0] : null;
+  if (pooled) renderPooledFinding(pooled);
+  if (state.all?.points.length && $("idle-plot")) watchIdleChart();
+  else renderTimeline();
   renderSignalChips();
 
-  // The story drive's JSON also feeds the finding chart and the hero line. If it fails,
+  // The story drive's JSON feeds the hero line (and the finding, without all.json). If it fails,
   // the story text stays and the explorer reports the error.
   loadDrive(story.id).then((drive) => {
-    renderFinding(story, drive);
+    if (!pooled) renderFinding(drive.bands.steady, `${story.title} drive · fuel trim by engine speed, warm engine`);
     renderHeroLine(drive);
   }, (err) => console.error(err));
 

@@ -69,7 +69,7 @@ Read sections 1–3 before doing anything. The rest is reference.
 | The Pi | `ssh carpi@carpi.local`, code in `~/carpi/`, logs in `~/carpi/logs/<YYYY-MM-DD>/drive-HHMMSS.csv` + `.json` |
 | All drives (complete set) | On the Pi (`~/carpi/logs/`). Also in the Render source repo `YurySergeev/carpi-live` under `drives/` (everything published so far). Once uploads are set up: the private `YurySergeev/carpi-data`, which the Pi pushes to (`docs/data-sync.md`). |
 | Upload pipeline (set up Dec 15) | Pi `carpi_sync.py` → private `carpi-data` → its Action (`check_drives.py`, `publish.py render`) → `carpi-live` → Render. Master copy of `carpi-data`'s README and workflow: `deploy/data-repo/`. |
-| Drive viewer | https://yurysergeev.github.io/carpi/: built by GitHub Actions from `data/drives.toml` + `data/` |
+| Drive viewer | https://yurysergeev.github.io/carpi/: built by GitHub Actions from `data/drives.toml` + `data/` (the explorer) and every drive in `carpi-live` (the story: totals, finding, checks). Rebuilds on push and daily. |
 | Analyzer app (public, view-only) | https://carpi-analyzer.onrender.com/: Render free tier, deployed from `carpi-live` |
 | Claude doc: Documentation + Drive report | https://claude.ai/code/artifact/0e1c4734-8122-4ed4-9464-7b7bd5a47238 |
 | Claude doc: Analyzer User Guide | https://claude.ai/code/artifact/10ef509b-ce76-4e50-be49-13c121c7754b |
@@ -131,7 +131,7 @@ Every drive is backed up to `carpi-data` within a few minutes of the Pi next hav
 | `systemd/` | `can0.service`, `carpi-logger.service`, `carpi-ble.service`, `carpi-sync.service` + `.timer` + `.path` | |
 | `tests/`, `.github/workflows/tests.yml` | Logger, presets, Bluetooth protocol, Pi readings, UDS. CI runs them on every push (Python 3.11). `tests/test_system.py` fails on Windows only (it creates a `soc:firmware` folder); it passes in CI. | `python -m pytest tests -q` |
 | `analyze_drives.py` | Local batch reporter. Takes CSVs, folders, wildcards or a `.txt` list and writes `reports/`: an `index.html` (compare by tag, idle-trim history), one HTML + JSON per drive, and `drives.csv`. Incremental: skips drives already reported unless `--force`. Thresholds are in the `T` dict. | `python analyze_drives.py logs --open` |
-| `analysis/carpi_analysis.py`, `analysis/build_site.py` | Analysis behind the GitHub Pages viewer. Builds `_site/` from `data/drives.toml`. Uses `elapsed_s` only. | `python -m pytest analysis -q`, `python analysis/build_site.py --out _site` |
+| `analysis/carpi_analysis.py`, `analysis/build_site.py` | Analysis behind the GitHub Pages viewer. Builds `_site/` from `data/drives.toml`; `--all-drives DIR` tells the story from every drive in DIR (CI uses a `carpi-live` clone). Uses `elapsed_s` only. | `python -m pytest analysis -q`, `python analysis/build_site.py --out _site [--all-drives DIR]` |
 | `web/` | Static viewer front end (HTML/CSS/JS) | Built into `_site/` by CI |
 | `.github/workflows/pages.yml` | On push to `main`: Python 3.11, pytest, build, deploy Pages. A failure leaves the last good site live. | |
 | `carpi_app/` | Dash analyzer: time series, X vs Y, compare drives, 3-axis map. Built from registries: `channels.py` (`@derived`), `filters.py` (`@row_filter`), `events.py` (`@detector`), `views/` (`@register`). The query box goes through `safe_query.py`, a whitelist parser. | `python -m carpi_app` (or `analyzer.bat`) opens `http://127.0.0.1:8050`. Tests: `python -m pytest carpi_app/tests -q` |

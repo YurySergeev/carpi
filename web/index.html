@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css" integrity="sha384-IfV0B7MIOYuO95kO9G5ySKPz/85zqFNOAs8iy4tkK5zd9izhJAB8b7lHrwYqqmYE" crossorigin="anonymous">
   <link rel="stylesheet" href="site.css?v=2026-12-15">
-  <link rel="stylesheet" href="style.css?v=2026-12-15">
+  <link rel="stylesheet" href="style.css?v=2026-12-15b">
   <script>
     document.documentElement.classList.add('js');
     // Restore Sport mode before first paint. Shared with the main site: same origin, same key.
@@ -20,7 +20,7 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js" integrity="sha384-XMP23k7YSCFr13Xrkxh4IO0v1W+8fB6AP+3Vycxphp2Z0V2vocAZHyuGaFCysrtM" crossorigin="anonymous" defer></script>
   <script src="site.js?v=2026-12-15" defer></script>
-  <script src="app.js?v=2026-12-15" defer></script>
+  <script src="app.js?v=2026-12-15b" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#content">Skip to content</a>
@@ -147,13 +147,18 @@
               <span id="finding-idle">Extra fuel at idle.</span>
               <span class="statement-muted" id="finding-driving">Almost none while driving.</span>
             </p>
-            <p class="finding-copy" data-reveal>The engine computer is adding fuel only when the engine idles, the classic signature of a small vacuum leak. The usual suspect on this engine is the PCV valve, so it's being replaced and retested.</p>
+            <p class="finding-copy" data-reveal><span id="finding-lead">The engine computer is adding fuel</span> only when the engine idles, the classic signature of a small vacuum leak. The usual suspect on this engine is the PCV valve, so it's being replaced and retested.</p>
           </div>
           <figure class="evidence" data-reveal>
             <figcaption class="evidence-caption" id="evidence-caption">Fuel trim by engine speed, warm engine</figcaption>
             <div class="bands" id="story-bands"></div>
           </figure>
         </div>
+        <figure class="idle-chart" id="idle-chart" data-reveal hidden>
+          <figcaption class="evidence-caption" id="idle-caption">Idle fuel trim, drive by drive</figcaption>
+          <!-- app.js draws one dot per drive here, from data/all.json -->
+          <svg class="idle-plot" id="idle-plot" role="img" aria-label="Idle fuel trim, drive by drive" focusable="false"></svg>
+        </figure>
         <ol class="timeline" id="timeline" aria-label="Before and after the repair" data-reveal></ol>
       </div>
     </section>
@@ -189,7 +194,7 @@
       <div class="wrap">
         <h2 class="section-label" id="checks-h">03 · Checked before it's trusted</h2>
         <p class="checks-headline" id="checks-headline" data-reveal>Every value is checked before it's trusted.</p>
-        <p class="checks-intro" data-reveal>Each decoded value is compared against a physical or expected reference before the data is used. Shown here: the <span id="checks-drive">first</span> drive. Every drive's own results are in the explorer below.</p>
+        <p class="checks-intro" data-reveal>Each decoded value is compared against a physical or expected reference before the data is used. <span id="checks-scope">Shown here: the <span id="checks-drive">first</span> drive. Every drive's own results are in the explorer below.</span></p>
         <ul class="checks checks--story" id="story-checks" data-reveal></ul>
       </div>
     </section>
