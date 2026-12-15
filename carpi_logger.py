@@ -321,10 +321,30 @@ def read_tag(path):
 
 
 def write_meta(path, meta):
-    """Write-then-rename so a power cut never leaves a half-written .json."""
+    """Write, flush to the SD card, then rename, so a power cut leaves the old .json or the new
+    one, never an empty or half-written file. Without the fsync, ext4 can keep the rename and
+    lose the data: a drive cut off seconds after its first write got a 0-byte .json (Nov 7)."""
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(meta, indent=2))
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(meta, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(folder):
+    """Make a rename in this folder durable too (Linux; skipped where folders can't be opened)."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def new_drive_stem(daydir, started):

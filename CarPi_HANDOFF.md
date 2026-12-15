@@ -1,6 +1,6 @@
 # CarPi: session handoff
 
-**Written:** Oct 6, 2026, at the end of a long Cowork session. **Updated:** Nov 2, 2026 (Bluetooth phone page, Live tab, oil-temperature probe, Pi settings phase 1 and the time zone, tests in CI, current paths).
+**Written:** Oct 6, 2026, at the end of a long Cowork session. **Updated:** Dec 15, 2026 (automatic uploads set up, SSH key login from the PC; earlier: Bluetooth phone page, Live tab, oil-temperature probe, Pi settings, tests in CI).
 **Latest session state** (uncommitted work, open decisions, next steps): `notes/SESSION_HANDOFF.md` in the working clone. It's git-ignored, so it only exists on Yury's laptop; read it first if it's there.
 **For:** Claude in a new Cowork or Claude Code session picking up CarPi.
 **Owner:** Yury, who is also your user.
@@ -21,8 +21,8 @@ Read sections 1–3 before doing anything. The rest is reference.
   - Oil temperature: `probe_oil.py` is ready; Yury hasn't run the one-time check yet (§9, task 2).
 - **Most likely next tasks.**
   1. Pi settings (Settings tab: Wi-Fi, shut down/restart, clock, and the time zone matched to the phone's): run `pi-setup/install.sh` and test it on the Pi.
-  2. Automatic upload to the public analyzer, with an Uploads card in Settings (automatic on/off, Upload now, publish on/off): built Nov 2 as protocol 5, together with the time zone (protocol 4), committed and pushed as `fb597d7`. Next: the setup in `docs/data-sync.md`, each GitHub step asking first.
-  3. Drive analysis on the phone (protocol 6, the Analysis tab): built Nov 3, not committed yet. On the Pi: `git pull`, `sudo systemctl restart carpi-ble`, then try the tab during a drive and on a saved drive.
+  2. Automatic upload to the public analyzer, with an Uploads card in Settings (automatic on/off, Upload now, publish on/off): built Nov 2 as protocol 5 (`fb597d7`), **set up Dec 15**: every drive on the Pi is in `carpi-data` and on the public analyzer. Still to try: the Uploads card on the phone.
+  3. Drive analysis on the phone (protocol 6, the Analysis tab): built Nov 3 (`11228f9`), on the Pi since Nov 3. Still to try with the phone: the tab during a drive and on a saved drive.
   4. Pi settings phase 2: tools from the phone (the oil check), services, Update CarPi. Phase 3: diagnostics, SSH toggle, pairing (the read-only drives list is part of the Analysis tab).
   5. Oil-temperature check, then the logger reads it.
   6. The post-PCV comparison once Yury has done the repair.
@@ -68,13 +68,13 @@ Read sections 1–3 before doing anything. The rest is reference.
 | Phone page | https://yurysergeev.github.io/carpi/config/ (Web Bluetooth: Chrome on Android, Bluefy on iPhone). `?demo` tries it without the car. |
 | The Pi | `ssh carpi@carpi.local`, code in `~/carpi/`, logs in `~/carpi/logs/<YYYY-MM-DD>/drive-HHMMSS.csv` + `.json` |
 | All drives (complete set) | On the Pi (`~/carpi/logs/`). Also in the Render source repo `YurySergeev/carpi-live` under `drives/` (everything published so far). Once uploads are set up: the private `YurySergeev/carpi-data`, which the Pi pushes to (`docs/data-sync.md`). |
-| Upload pipeline (not set up yet) | Pi `carpi_sync.py` → private `carpi-data` → its Action (`check_drives.py`, `publish.py render`) → `carpi-live` → Render. Master copy of `carpi-data`'s README and workflow: `deploy/data-repo/`. |
+| Upload pipeline (set up Dec 15) | Pi `carpi_sync.py` → private `carpi-data` → its Action (`check_drives.py`, `publish.py render`) → `carpi-live` → Render. Master copy of `carpi-data`'s README and workflow: `deploy/data-repo/`. |
 | Drive viewer | https://yurysergeev.github.io/carpi/: built by GitHub Actions from `data/drives.toml` + `data/` |
 | Analyzer app (public, view-only) | https://carpi-analyzer.onrender.com/: Render free tier, deployed from `carpi-live` |
 | Claude doc: Documentation + Drive report | https://claude.ai/code/artifact/0e1c4734-8122-4ed4-9464-7b7bd5a47238 |
 | Claude doc: Analyzer User Guide | https://claude.ai/code/artifact/10ef509b-ce76-4e50-be49-13c121c7754b |
 
-Drives logged after Oct 1 exist only on the Pi until they're copied over or uploads are set up (§9, task 1).
+Every drive is backed up to `carpi-data` within a few minutes of the Pi next having internet.
 
 ## 5. Car and hardware
 
@@ -104,13 +104,13 @@ Drives logged after Oct 1 exist only on the Pi until they're copied over or uplo
   - `carpi-logger.service` runs as `User=carpi` with `WorkingDirectory=/home/carpi/carpi`, `After`/`Requires` `can0.service`, and `Restart=always`. `RuntimeDirectory=carpi` creates `/run/carpi` for `status.json` and `live.json`.
   - `carpi-ble.service` runs `carpi_ble.py` (Bluetooth LE for the phone page) with `CAP_NET_ADMIN` and `CAP_SYS_TIME`, after `rfkill unblock bluetooth`.
   - `carpi-clock-save.timer` (from `pi-setup/`) touches `/var/lib/systemd/timesync/clock` every minute, so a power cut restarts the clock from that minute.
-  - Not installed yet: `carpi-sync.service` (oneshot, `Nice=19`, idle I/O) run by `carpi-sync.timer` (60 s after boot, then every 2 min) and `carpi-sync.path` (Upload now: `/run/carpi/sync-now`). `carpi-ble.service` now also has `RuntimeDirectory=carpi`. Setup: `docs/data-sync.md` step 6.
+  - Installed Dec 15: `carpi-sync.service` (oneshot, `Nice=19`, idle I/O) run by `carpi-sync.timer` (60 s after boot, then every 2 min) and `carpi-sync.path` (Upload now: `/run/carpi/sync-now`). Setup: `docs/data-sync.md`.
 - **Settings permissions:** `/etc/polkit-1/rules.d/50-carpi.rules` (from `pi-setup/install.sh`) lets user `carpi` manage Wi-Fi, shut down/restart and set the time zone without a password, nothing else. Without it the Settings tab shows the install command.
 - **Bluetooth:** `ControllerMode = le` in `/etc/bluetooth/main.conf` (LE only; with classic on, Android pairing breaks). Phones pair once through `sudo python3 ~/carpi/carpi_ble.py --pair`. Details: `docs/phone-config.md`.
 - **Packages:** `can-utils`, `python3-can`; for Bluetooth `python3-dbus`, `python3-gi`. For running `analyze_drives.py` on the Pi: `python3-pandas`, `python3-matplotlib`.
 - **Updating the Pi:** in an SSH session, `cd ~/carpi && git pull && sudo systemctl restart carpi-logger carpi-ble`. If anything under `systemd/` changed, copy those files to `/etc/systemd/system/` and run `sudo systemctl daemon-reload` first.
 - **Wi-Fi (NetworkManager):** Yury's home Wi-Fi at priority 10, then the phone hotspot at priority 5 with `connection.autoconnect-retries 0`, so the Pi keeps retrying the hotspot in the car. The real network names stay out of git: the Settings tab on the phone page shows them, and manages them.
-- **SSH:** password login, enabled. SSH key login is still a to-do.
+- **SSH:** password login, enabled. Key login from the PC is set up (Dec 15); user `carpi` has passwordless `sudo`.
 - **Layout of `~/carpi` on the Pi:** a git checkout of the repo. It also holds git-ignored files: `tag.txt`, `logs/`, `probes/`, `candump/`, and the phone's preset state (`active_preset.json`, `presets/`, `supported.json`) and upload switches (`upload.json`). Once uploads are set up, `logs/` is itself a git checkout of `carpi-data`. A leftover `carpi-logger.service` from September may still sit in `~/carpi` itself; the real one is `systemd/carpi-logger.service`, so it can be deleted. Full list of runtime files: `docs/how-it-works.md`.
 - **Recovery history:** Yury once lost the Pi login. `CarPi_Documents/4_Pi_Scripts/carpi-rescue.sh` is a one-shot script run from the boot partition through `systemd.run=` in `cmdline.txt`. It copies home folders out, enables SSH and resets the password from `newpass.txt`. It isn't in the repo, on purpose.
 
@@ -168,12 +168,7 @@ Drives logged after Oct 1 exist only on the Pi until they're copied over or uplo
 
 ## 9. Backlog (in rough priority order)
 
-1. **Get every drive onto the PC.** In PowerShell on the PC, with the Pi on home Wi-Fi:
-   ```powershell
-   cd $HOME\Documents\Software\carpi
-   scp -r "carpi@carpi.local:~/carpi/logs" .
-   ```
-   Then run `python -m carpi_app` and `python analyze_drives.py logs`. The 28 drives up to Oct 1 are also in `C:\Users\Yury\source\CarPi\logs\logs\`. Fallback: clone `YurySergeev/carpi-live` and use its `drives/`. Once uploads are set up, `gh repo clone YurySergeev/carpi-data logs\carpi-data` (then `git -C logs\carpi-data pull`) replaces `scp` (`docs/data-sync.md` step 8).
+1. ~~**Get every drive onto the PC.**~~ Done Dec 15: the working clone's `logs\carpi-data` is a clone of `carpi-data`. `git -C logs\carpi-data pull` brings new drives, then `python -m carpi_app` or `python analyze_drives.py logs`.
 2. **Oil temperature.** Spec: `notes\specs\2026-10-30-live-tab-design.md` (git-ignored, in the working clone).
    - Phase 1, Yury's job: on a cold start, with the logger stopped, run `python3 ~/carpi/probe_oil.py --watch` and note the dash's oil temperature against the elapsed seconds at 3+ points (cold, ~60 °C, warm). Not while driving. It saves `~/carpi/probes/oil-check-*.csv`.
    - Phase 2, once one conversion tracks the dash at 3+ points: add `0x202F` to the logger as a catalog value (`oil_c`, "Temperatures" group), decode it in `carpi_logger.py`, add it to the default preset at the slow weight, test against the fake ECU. The phone page already handles `oil_c` (the warm-up card switches to oil by itself; `?demo=oil` shows how).
@@ -200,7 +195,7 @@ Drives logged after Oct 1 exist only on the Pi until they're copied over or uplo
 7. **Full-throttle baseline pulls** before any tune: 2–3 third-gear pulls from about 2,000 rpm, somewhere safe and legal. This is Yury's job; check the data afterwards.
 8. **Later:**
    - alerts on the Live tab (coolant hot, low charging voltage, later knock)
-   - SSH key login from the PC and phone
+   - SSH key login from the phone (the PC has it)
    - LinkedIn post and Projects entry (Yury wants these)
    - a resume bullet refresh
 

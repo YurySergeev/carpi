@@ -303,3 +303,17 @@ def test_no_upload_settings_means_no_publish_key(rig):
     _finish(rig)
     [(_, rows, meta)] = _drives(rig)
     assert "publish" not in meta
+
+
+def test_meta_reaches_the_card_before_the_rename(tmp_path, monkeypatch):
+    """A power cut right after a drive's first .json write left a 0-byte file (Nov 7): the
+    rename reached the SD card before the data did. The temp file must be fsynced first."""
+    events = []
+    real_fsync, real_replace = cl.os.fsync, cl.os.replace
+    monkeypatch.setattr(cl.os, "fsync", lambda fd: (events.append("fsync"), real_fsync(fd)))
+    monkeypatch.setattr(cl.os, "replace", lambda a, b: (events.append("replace"), real_replace(a, b)))
+    path = tmp_path / "drive-120000.json"
+    cl.write_meta(path, {"start": "2026-11-07T22:05:22", "rows": 0})
+    assert "replace" in events and "fsync" in events[:events.index("replace")]
+    assert json.loads(path.read_text(encoding="utf-8"))["start"] == "2026-11-07T22:05:22"
+    assert not path.with_suffix(".json.tmp").exists()
