@@ -185,6 +185,7 @@ class DemoLink {
       ["2F", "Fuel level", "%", "Other", ["fuel_pct"]], ["3C", "Catalyst temperature", "°C", "Temperatures", ["cat_temp_c"]],
       ["15", "Rear O2 sensor", "V", "Fueling", ["o2s2_v", "o2s2_trim_pct"]], ["56", "Long-term rear O2 trim", "%", "Fueling", ["lt_o2s2_trim_pct"]],
       ["43", "Absolute load", "%", "Engine", ["abs_load_pct"]], ["1F", "Engine run time", "s", "Other", ["run_time_s"]],
+      ["2E", "Commanded EVAP purge", "%", "Fueling", ["purge_pct"]], ["03", "Fuel system status", "", "Fueling", ["fuel_status"]],
     ];
     const viewer = new Set(["0C", "0D", "06", "07", "05", "44", "70", "33"]);
     this.catalog = catalog.map(([id, label, unit, group, columns]) => ({ id, label, unit, group, columns, viewer: viewer.has(id) }));
@@ -228,6 +229,8 @@ class DemoLink {
       state: "logging", drive: "2026-10-06/drive-171502.csv", elapsed_s: Math.round(elapsed),
       rows: Math.round(elapsed * rate), rows_per_s: +rate.toFixed(2), req_per_s: DEFAULT_REQ_PER_S,
       hz: DEFAULT_HZ, preset: { id: preset.id, name: preset.name },
+      car: { mil: false, codes: 0, ready: 6, monitors: 7, not_ready: ["evap"], km_cleared: 1834, warmups: 41,
+        misfires: [0, 0, 1, 0], misfires_avg: [0, 0, 0, 0] },
     };
   }
 
@@ -283,6 +286,7 @@ class DemoLink {
       coolant_c: Math.min(91, 8 + t * 0.35), oil_c: Math.min(96, 6 + t * 0.22),
       iat_c: 9 + t * 0.02, ambient_c: 4, cat_temp_c: 200 + t * 2, o2s2_v: 0.7, o2s2_trim_pct: 0,
       lt_o2s2_trim_pct: 0, volts: 14.2 + wob(0.1), baro_kpa: 98, fuel_pct: 41, run_time_s: t,
+      purge_pct: driving ? 12 + wob(3) : 0, fuel_status: t < 40 ? 1 : 2,
     };
   }
 
@@ -971,6 +975,38 @@ function carSummary() {
   }
 }
 
+// The car's own health from the logger (carpi_logger.CarHealth.summary): light, monitors, misfires
+const MONITOR_NAMES = { misfire: "misfire", fuel_system: "fuel system", components: "components",
+  catalyst: "catalyst", heated_catalyst: "heated catalyst", evap: "EVAP", secondary_air: "secondary air",
+  ac: "A/C", o2_sensor: "O2 sensor", o2_heater: "O2 heater", egr_vvt: "EGR/VVT" };
+
+function misfireText(counts, avg) {
+  const hits = (xs) => (xs || []).map((n, i) => [i + 1, n]).filter(([, n]) => num(n) && n > 0);
+  const now = hits(counts).map(([cyl, n]) => `cyl ${cyl}: ${n}`).join(", ") || "none";
+  const past = hits(avg).map(([cyl, n]) => `cyl ${cyl} ${n}`).join(", ") || "0";
+  return `${now} this drive · 10-drive avg ${past}`;
+}
+
+function carHealthRows(c) {
+  if (!c) return [];
+  const rows = [];
+  if (typeof c.mil === "boolean") {
+    const codes = num(c.codes) ? ` · ${c.codes} code${c.codes === 1 ? "" : "s"}` : "";
+    rows.push(["Check engine", `${c.mil ? "ON" : "off"}${codes}`]);
+  }
+  if (num(c.monitors) && c.monitors > 0) {
+    const waiting = (c.not_ready || []).map((m) => MONITOR_NAMES[m] || m).join(", ");
+    rows.push(["Monitors", `${c.ready} of ${c.monitors} ready${waiting ? ` (${waiting} not yet)` : ""}`]);
+  }
+  if (num(c.km_cleared)) {
+    const dist = app.units.speed === "mph" ? `${Math.round(c.km_cleared * 0.621371).toLocaleString()} mi`
+      : `${c.km_cleared.toLocaleString()} km`;
+    rows.push(["Since codes cleared", `${dist}${num(c.warmups) ? ` · ${c.warmups} warm-ups` : ""}`]);
+  }
+  if (Array.isArray(c.misfires)) rows.push(["Misfires", misfireText(c.misfires, c.misfires_avg)]);
+  return rows;
+}
+
 function renderCar() {
   const on = connected();
   $("#car-card").classList.toggle("is-off", !on);
@@ -983,7 +1019,8 @@ function renderCar() {
   }
   const [kind, label, line, sub] = carSummary();
   const s = app.status || {}, o = app.obd || {};
-  chip($("#car-chip"), kind, label, kind === "ok");
+  if (s.car && s.car.mil) chip($("#car-chip"), "warn", "Check engine", false);
+  else chip($("#car-chip"), kind, label, kind === "ok");
   $("#car-line").textContent = line;
   $("#car-sub").textContent = sub;
   const rows = [];
@@ -997,6 +1034,7 @@ function renderCar() {
     rows.push(["Drive", `${fmtDuration(s.elapsed_s || 0)} · ${(s.rows || 0).toLocaleString()} rows${num(s.rows_per_s) ? ` · ${s.rows_per_s.toFixed(1)}/s` : ""}`]);
     if (s.drive) rows.push(["File", s.drive]);
   }
+  rows.push(...carHealthRows(s.car));
   rows.push(["Preset", s.preset ? s.preset.name : (app.active ? presetName(app.active) : "—")]);
   rows.push(["Tag", app.tag || "none"]);
   if (app.sync) rows.push(["Upload", syncSummary(app.sync)[2] + (app.sync.publish === false ? " · private" : "")]);
@@ -1097,6 +1135,8 @@ const SHOW = {
   o2s2_v: { label: "Rear O2", unit: "V", d: 2 },
   lt_o2s2_trim_pct: { label: "Rear O2 trim", unit: "%", d: 1 },
   run_time_s: { label: "Run time", kind: "duration" },
+  purge_pct: { label: "EVAP purge", unit: "%", d: 0 },
+  fuel_status: { label: "Fuel system", kind: "fuelsys" },
   boost_act_kpa: null, boost_cmd_kpa: null, o2s1_ma: null, o2s2_trim_pct: null,
 };
 // Values worked out from two columns. They appear right after the "after" column.
@@ -1168,9 +1208,14 @@ function liveConvert(id, v) {
   return info.scale ? v * info.scale : v;
 }
 
+// PID 03, fuel system status (carpi_logger.FUEL_STATUS)
+const FUEL_SYSTEM = { 1: "open loop, cold", 2: "closed loop", 4: "open loop, load", 8: "open loop, fault",
+  16: "closed loop, fault" };
+
 function liveFormat(id, v) {
   const info = liveInfo(id);
   if (info.kind === "duration") return { text: fmtDuration(v), unit: "" };
+  if (info.kind === "fuelsys") return { text: FUEL_SYSTEM[v] || String(v), unit: "" };
   const unit = info.kind === "temp" ? tempUnit() : info.kind === "speed" ? (app.units.speed === "mph" ? "mph" : "km/h") : info.unit;
   return { text: liveConvert(id, v).toFixed(info.d ?? 1), unit };
 }

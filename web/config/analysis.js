@@ -180,7 +180,9 @@ function renderAnDrive() {
     sub = !a || a.state === "loading" ? "Reading the drive on the Pi…" : a.state === "error" ? a.error || ""
       : [e && e.tag ? `tag ${e.tag}` : null, e && e.private ? "private" : null,
         e && !e.complete ? "incomplete (power cut)" : null, powerText(e),
-        e && num(e.ready_s) ? `logger ready ${Math.round(e.ready_s)} s after boot` : null].filter(Boolean).join(" · ");
+        e && num(e.ready_s) ? `logger ready ${Math.round(e.ready_s)} s after boot` : null,
+        e && e.mil ? `check-engine light on${num(e.codes) ? ` · ${e.codes} code${e.codes === 1 ? "" : "s"}` : ""}` : null,
+        misfireNote(e)].filter(Boolean).join(" · ");
   }
   $("#an-drive-line").textContent = line;
   $("#an-drive-sub").textContent = sub;
@@ -190,7 +192,8 @@ function renderAnDrive() {
   anHTML($("#an-drives"), an.list.map((d) => {
     const badges = (d.id === an.current ? ' <span class="badge active">recording</span>' : "")
       + (d.private ? ' <span class="badge">private</span>' : "") + (d.complete ? "" : ' <span class="badge">incomplete</span>')
-      + (num(d.power) && d.power ? ` <span class="badge warn">${esc(powerFlags(d.power)[0])}</span>` : "");
+      + (num(d.power) && d.power ? ` <span class="badge warn">${esc(powerFlags(d.power)[0])}</span>` : "")
+      + (d.mil ? ' <span class="badge warn">check engine</span>' : "");
     const meta = [num(d.duration_s) ? fmtDuration(d.duration_s) : null, num(d.rows) ? `${d.rows.toLocaleString()} rows` : null,
       d.tag, d.preset].filter(Boolean).map(esc).join(" · ");
     return `<li><button type="button" data-id="${esc(d.id)}" class="${d.id === an.drive ? "on" : ""}">
@@ -209,6 +212,13 @@ function powerText(e) {
   if (!e.power) return "power OK";
   return powerFlags(e.power).map((label) =>
     label === "under-voltage" && num(e.uv_s) ? `under-voltage from ${fmtDuration(e.uv_s)}` : label).join(", ");
+}
+
+// "misfires: cyl 3 ×4" for a saved drive with any this cycle (carpi_drives.py), else null
+function misfireNote(e) {
+  if (!e || !Array.isArray(e.misfires)) return null;
+  const hits = e.misfires.map((n, i) => [i + 1, n]).filter(([, n]) => num(n) && n > 0);
+  return hits.length ? `misfires: ${hits.map(([cyl, n]) => `cyl ${cyl} ×${n}`).join(", ")}` : null;
 }
 
 function renderAnSummary() {
@@ -399,7 +409,9 @@ const AN_DEMO_SAVED = Array.from({ length: 20 }, (_, i) => {
   return { id: `${day}/drive-${hhmm}02`, day, time: `${hhmm.slice(0, 2)}:${hhmm.slice(2)}`, duration_s: dur,
     rows: Math.round(dur * 7.7), tag: ["post-pcv", "post-pcv", "baseline"][i % 3], preset: "Full (default)",
     complete: i !== 3, private: i === 5,
-    power: i >= 12 ? null : i === 1 ? 1 : 0, uv_s: i === 1 ? 42 : null, ready_s: i >= 12 ? null : 11.4 + (i % 3) * 0.4 };
+    power: i >= 12 ? null : i === 1 ? 1 : 0, uv_s: i === 1 ? 42 : null, ready_s: i >= 12 ? null : 11.4 + (i % 3) * 0.4,
+    mil: i >= 12 ? null : i === 2, codes: i >= 12 ? null : i === 2 ? 1 : 0,
+    misfires: i >= 12 ? null : i === 4 ? [0, 0, 4, 0] : [0, 0, 0, 0] };
 });
 
 function anDemoAnalysis(id, dur, rows, live) {
@@ -456,7 +468,7 @@ DemoLink.prototype.analysisRequest = function (cmd, args, fail) {
   switch (cmd) {
     case "drives": {
       const from = args.before ? AN_DEMO_SAVED.findIndex((x) => x.id === args.before) + 1 : 0;
-      return { ok: true, drives: AN_DEMO_SAVED.slice(from, from + 15), more: from + 15 < AN_DEMO_SAVED.length, current: liveId };
+      return { ok: true, drives: AN_DEMO_SAVED.slice(from, from + 12), more: from + 12 < AN_DEMO_SAVED.length, current: liveId };
     }
     case "analysis": {
       const id = pick(args.drive);

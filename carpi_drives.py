@@ -28,7 +28,7 @@ STATUS_FILE = Path("/run/carpi/status.json")
 # Drive names, as deploy/check_drives.py allows them: day folders, and the older flat names
 DRIVE_ID = re.compile(r"(\d{4}-\d{2}-\d{2})/drive-(\d{6})(?:-(\d+))?")
 LEGACY_ID = re.compile(r"drive-(\d{4}-\d{2}-\d{2})_(\d{6})")
-PAGE = 15                                  # drives per "drives" reply
+PAGE = 12                                  # drives per "drives" reply (worst case < 4 KB, tested)
 EVENTS_SHOWN = 12                          # newest events per "analysis" reply (replies < 4 KB)
 MAX_MAPS = 12                              # map requests remembered (both held drives)
 FOLLOW_EVERY_S = 2.0
@@ -84,7 +84,19 @@ def _entry(logs, drive_id):
             "duration_s": meta.get("duration_s"), "rows": meta.get("rows"), "tag": meta.get("tag") or None,
             "preset": preset.get("name") if isinstance(preset, dict) else None,
             "complete": meta.get("complete") is not False, "private": meta.get("publish") is False,
-            **_power(meta.get("pi"))}
+            **_power(meta.get("pi")), **_car(meta.get("car"))}
+
+
+def _car(car):
+    """The drive's "car" record (carpi_logger.CarHealth) for the list: the check-engine light, the
+    stored-code count, and this cycle's misfires per cylinder; None for anything not recorded."""
+    car = car if isinstance(car, dict) else {}
+    misfires = car.get("misfires")
+    this_cycle = misfires.get("this_cycle") if isinstance(misfires, dict) else None
+    count = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
+    return {"mil": car.get("mil") if isinstance(car.get("mil"), bool) else None,
+            "codes": count(car.get("dtc_count")),
+            "misfires": [count(x) for x in this_cycle] if isinstance(this_cycle, list) else None}
 
 
 # The Pi's power flags as bits for the phone, so a page of drives stays small: 1 under-voltage,

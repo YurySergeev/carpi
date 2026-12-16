@@ -55,6 +55,10 @@ CATALOG = {
     "56": ("Long-term rear O2 trim", "%", "Fueling", ["lt_o2s2_trim_pct"]),
     "43": ("Absolute load", "%", "Engine", ["abs_load_pct"]),
     "1F": ("Engine run time", "s", "Other", ["run_time_s"]),
+    # Fuel-trim evidence (Dec 2026): the canister purge also moves fuel trim, and the status says
+    # when the engine runs open loop. Logged now, used in a before/after comparison later.
+    "2E": ("Commanded EVAP purge", "%", "Fueling", ["purge_pct"]),
+    "03": ("Fuel system status", "", "Fueling", ["fuel_status"]),
 }
 # PIDs behind the columns the GitHub Pages viewer requires (analysis/carpi_analysis.py REQUIRED)
 VIEWER_PIDS = {"0C", "0D", "06", "07", "05", "44", "70", "33"}
@@ -67,7 +71,7 @@ BUILTIN = {
     # Idle trim study (PCV before/after): trims, air and lambda as often as possible.
     "fuel-trim": {"id": "fuel-trim", "name": "Fuel trim study", "weights": {
         "0C": 12, "0B": 12, "70": 4, "04": 6, "06": 12, "44": 12, "34": 12, "11": 4, "0D": 4,
-        "05": 1, "0F": 1, "07": 6, "33": 1, "15": 1}},
+        "05": 1, "0F": 1, "07": 6, "33": 1, "15": 1, "2E": 6, "03": 6}},
     # Hard pulls: everything that moves in a second or two, temperatures barely.
     "pulls": {"id": "pulls", "name": "Pulls (boost & timing)", "weights": {
         "0C": 12, "0B": 6, "70": 12, "04": 12, "0E": 12, "06": 3, "44": 12, "34": 12, "23": 12,

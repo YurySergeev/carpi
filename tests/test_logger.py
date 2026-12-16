@@ -18,12 +18,19 @@ SUPPORTED = {int(k, 16) for k in cp.CATALOG}
 # PID -> data bytes after the PID (decoded values are only sanity-checked)
 VALUES = {0x0C: [0x0C, 0x80], 0x05: [130], 0x06: [0x88], 0x07: [0x84], 0x15: [0x80, 0xFF],
           0x34: [0x80, 0x00, 0x80, 0x00], 0x44: [0x80, 0x00], 0x23: [0x00, 0x39],
-          0x42: [0x36, 0xB0], 0x3C: [0x1F, 0x40], 0x43: [0x00, 0x30], 0x1F: [0x01, 0x00]}
+          0x42: [0x36, 0xB0], 0x3C: [0x1F, 0x40], 0x43: [0x00, 0x30], 0x1F: [0x01, 0x00],
+          0x03: [0x02, 0x00], 0x2E: [0x1A],
+          # car health: light off, 0 codes, EVAP not ready; 1,834 km and 41 warm-ups since codes cleared
+          0x01: [0x00, 0x07, 0x65, 0x04], 0x41: [0x00, 0x07, 0x65, 0x05], 0x21: [0, 0], 0x30: [41],
+          0x31: [0x07, 0x2A]}
+HEALTH_PIDS = {0x01, 0x21, 0x30, 0x31, 0x41}
+MISFIRES = {0xA2: (0, 0), 0xA3: (0, 0), 0xA4: (1, 3), 0xA5: (0, 0)}     # MID -> (10-cycle avg, this cycle)
 BOOST = [0x03, 0x0C, 0x40, 0x0C, 0x40, 0, 0, 0, 0]       # 98 kPa commanded and actual
 
 
 class FakeEcu(threading.Thread):
-    """Answers Mode 01 on 0x7E8 (multi-frame for 0x70) and sends the gateway keep-alive."""
+    """Answers Mode 01 on 0x7E8 (multi-frame for 0x70), Mode 06 misfire tests when mode06 is set,
+    and sends the gateway keep-alive."""
 
     def __init__(self, channel):
         super().__init__(daemon=True)
@@ -31,11 +38,27 @@ class FakeEcu(threading.Thread):
         self.supported = set(SUPPORTED)
         self.engine_on = True
         self.stop = False
-        self.pending = None
+        self.mode06 = False
+        self.pending = []           # consecutive frames waiting for the logger's flow control
 
     def send(self, data):
         self.bus.send(can.Message(arbitration_id=cl.ENGINE_RX, is_extended_id=False,
                                   data=data + [0xAA] * (8 - len(data))))
+
+    def send_long(self, payload):
+        """An ISO-TP multi-frame reply: the first frame now, the rest after flow control."""
+        rest = payload[6:]
+        self.pending = [[0x21 + i] + rest[i * 7:(i + 1) * 7] for i in range((len(rest) + 6) // 7)]
+        self.send([0x10, len(payload)] + payload[:6])
+
+    def answer06(self, mid):
+        if mid == cl.MISFIRE_SUPPORT_MID:
+            return self.send([6, 0x46, mid, 0x78, 0, 0, 0])          # A2-A5 supported
+        if mid not in MISFIRES:
+            return self.send([3, 0x7F, 0x06, 0x12])                   # not supported
+        avg, this = MISFIRES[mid]
+        recs = [mid, 0x0B, 0x24, 0, avg, 0, 0, 0xFF, 0xFF, mid, 0x0C, 0x24, 0, this, 0, 0, 0xFF, 0xFF]
+        self.send_long([0x46] + recs)
 
     def answer(self, pid):
         if pid % 0x20 == 0:                                       # supported-PID bitmap
@@ -48,9 +71,7 @@ class FakeEcu(threading.Thread):
         if pid not in self.supported:
             return
         if pid == 0x70:
-            payload = [0x41, 0x70] + BOOST
-            self.pending = payload[6:]
-            return self.send([0x10, len(payload)] + payload[:6])
+            return self.send_long([0x41, 0x70] + BOOST)
         data = VALUES.get(pid, [0x40])
         self.send([2 + len(data), 0x41, pid] + data)
 
@@ -65,11 +86,14 @@ class FakeEcu(threading.Thread):
             if rx is None or not self.engine_on or rx.arbitration_id not in (cl.ENGINE_TX, cl.FUNCTIONAL_ID):
                 continue
             d = list(rx.data)
-            if d[0] == 0x30 and self.pending is not None:          # flow control -> rest of 0x70
-                self.send([0x21] + self.pending)
-                self.pending = None
+            if d[0] == 0x30 and self.pending:                      # flow control -> the rest
+                for frame in self.pending:
+                    self.send(frame)
+                self.pending = []
             elif d[0] == 0x02 and d[1] == 0x01:
                 self.answer(d[2])
+            elif d[0] == 0x02 and d[1] == 0x06 and self.mode06:
+                self.answer06(d[2])
         self.bus.shutdown()
 
 
@@ -143,7 +167,7 @@ def test_default_preset_drive(rig):
     [(path, rows, meta)] = _drives(rig)
     assert meta["complete"] and meta["ended_by"] == "engine_off" and meta["tag"] == "baseline"
     assert meta["preset"]["id"] == "default" and "follows" not in meta
-    assert len(meta["fast_pids"]) == 12 and len(meta["slow_pids"]) == 12
+    assert len(meta["fast_pids"]) == 12 and len(meta["slow_pids"]) == 14
     rows = rows[:-1]                     # the last row can be cut short by the ignition going off
     header = list(rows[0])
     assert header[:4] == ["time", "elapsed_s", "clock_ok", "rpm"]
@@ -151,8 +175,10 @@ def test_default_preset_drive(rig):
     assert all(float(r["boost_act_kpa"]) == 98 for r in rows)              # multi-frame worked
     slow_cols = ["coolant_c", "iat_c", "ltft_pct", "volts", "baro_kpa", "ambient_c",
                  "fuel_pct", "cat_temp_c", "o2s2_v", "lt_o2s2_trim_pct", "abs_load_pct",
-                 "run_time_s"]
-    assert all(sum(bool(r[c]) for c in slow_cols) == 1 for r in rows)    # one slow value per row
+                 "run_time_s", "purge_pct", "fuel_status"]
+    assert all(1 <= sum(bool(r[c]) for c in slow_cols) <= 2 for r in rows)   # 14 slow values over 12 rows
+    assert {float(r["fuel_status"]) for r in rows if r["fuel_status"]} == {2}          # closed loop
+    assert {round(float(r["purge_pct"]), 1) for r in rows if r["purge_pct"]} == {10.2}  # 0x1A
     assert {"0C", "70"} <= set(json.loads((rig.tmp / "supported.json").read_text())["pids"])
 
 
@@ -252,6 +278,21 @@ def test_no_start_correction_when_the_clock_was_good_all_along(rig, monkeypatch)
     assert all(r["clock_ok"] == "1" for r in rows) and "start_corrected" not in meta
 
 
+def test_purge_and_fuel_system_decoding():
+    [(col, purge)] = cl.PIDS[0x2E]
+    assert col == "purge_pct" and purge(bytes([0x80])) == pytest.approx(50.2, abs=0.1)
+    [(col, status)] = cl.PIDS[0x03]
+    assert col == "fuel_status" and status(bytes([2, 0])) == 2 and status(bytes([1, 0])) == 1
+    assert status(bytes([64, 0])) is None and status(bytes([0, 0])) is None    # not a standard code
+
+
+def test_purge_and_fuel_system_are_in_the_catalog_and_the_trim_study():
+    assert cp.CATALOG["2E"][2] == cp.CATALOG["03"][2] == "Fueling"
+    weights = cp.BUILTIN["fuel-trim"]["weights"]
+    assert weights["2E"] == 6 and weights["03"] == 6
+    assert cp.BUILTIN["default"]["weights"]["2E"] == 1
+
+
 def test_utc_offset_format():
     off = cl.utc_offset(datetime(2026, 11, 2, 12, 0))
     assert re.fullmatch(r"[+-]\d\d:\d\d", off)
@@ -317,6 +358,31 @@ def test_each_drive_records_the_pis_power_health(rig, monkeypatch):
     [(_, rows, meta)] = _drives(rig)
     assert meta["pi"] == {"logger_up_s": 31.4, "drive_start_s": 31.4, "power_flags": ["under-voltage"],
                           "under_voltage_first_s": 0.0, "cpu_temp_max_c": 47.2}
+
+
+def test_each_drive_records_the_cars_health(rig):
+    rig.ecu.supported |= HEALTH_PIDS
+    rig.ecu.mode06 = True
+    rig.logger.start()
+    assert _wait(lambda: (_status(rig).get("car") or {}).get("misfires") is not None)
+    assert _status(rig)["car"] == {"mil": False, "codes": 0, "ready": 6, "monitors": 7, "not_ready": ["evap"],
+                                   "km_cleared": 1834, "warmups": 41, "misfires": [0, 0, 3, 0],
+                                   "misfires_avg": [0, 0, 1, 0]}
+    _finish(rig)
+    [(_, rows, meta)] = _drives(rig)
+    car = meta["car"]
+    assert (car["mil"], car["dtc_count"], car["km_with_mil"], car["warmups_since_cleared"]) == (False, 0, 0, 41)
+    assert car["ready"]["evap"] is False and car["this_drive"]["catalyst"] is False
+    assert car["misfires"] == {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]}
+    assert all(float(r["rpm"]) == 800 for r in rows[:-1])        # the rows carried on around the reads
+
+
+def test_a_car_without_these_values_records_nulls(rig):
+    rig.logger.start()                                            # no health PIDs, no Mode 06
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 5)
+    _finish(rig)
+    [(_, rows, meta)] = _drives(rig)
+    assert set(meta["car"].values()) == {None}
 
 
 def test_meta_reaches_the_card_before_the_rename(tmp_path, monkeypatch):

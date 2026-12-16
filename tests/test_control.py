@@ -97,6 +97,34 @@ def test_status_reply_with_real_sampler_is_small(tmp_path):
     assert len(out) < 1500          # a handful of notifications at a typical phone MTU
 
 
+def test_status_reply_while_logging_with_car_health_is_small(tmp_path):
+    """A full logger status, the car summary at its longest, and a Pi with every reading."""
+    import carpi_system
+    root = tmp_path / "pi"
+    for rel, text in {"proc/stat": "cpu  100 50 200 1000 50 0 0 0 0 0\n", "proc/uptime": "3725.31 1.0\n",
+                      "proc/meminfo": "MemTotal: 1900000 kB\nMemAvailable: 1425000 kB\n",
+                      "proc/loadavg": "0.42 0.30 0.20 1/180 1234\n",
+                      "sys/class/thermal/thermal_zone0/temp": "51634\n",
+                      "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": "1500000\n",
+                      "sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq": "1800000\n"}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    status = tmp_path / "status.json"
+    status.write_text(json.dumps({
+        "state": "logging", "drive": "2026-12-16/drive-080000.csv", "rows": 123456, "elapsed_s": 12345.6,
+        "rows_per_s": 7.7, "req_per_s": 61.3, "hz": 10.0, "updated": time.time(),
+        "preset": {"id": "pulls-and-trims-2", "name": "Pulls (boost & timing)"},
+        "car": {"mil": True, "codes": 127, "ready": 3, "monitors": 11,
+                "not_ready": ["heated_catalyst", "secondary_air", "o2_heater", "egr_vvt", "catalyst", "evap",
+                              "o2_sensor", "ac"],
+                "km_cleared": 65535, "warmups": 255, "misfires": [65535] * 8, "misfires_avg": [65535] * 8}}))
+    s = carpi_system.Sampler(root=root, disk=tmp_path, run=lambda cmd: None)
+    ctl = cc.Controller(cp.Store(tmp_path), status, system=s.snapshot)
+    out = ctl.handle_line(json.dumps({"rid": 1, "cmd": "status"}))
+    assert json.loads(out)["status"]["car"]["codes"] == 127
+    assert len(out) < 1500, len(out)
+
+
 def test_notify_size_caps_at_one_radio_packet():
     assert cc.notify_size(23) == 20            # default ATT MTU
     assert cc.notify_size(185) == 182          # iOS-sized MTU: fits under the cap

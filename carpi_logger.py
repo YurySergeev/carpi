@@ -36,8 +36,8 @@ Status for the phone: /run/carpi/status.json (state, current file, rows, request
 /run/carpi/live.json (latest reading of every value, rewritten twice a second while logging) for
 the Live tab. Both on tmpfs, so they cost the SD card nothing.
 
-Read-only: standard OBD-II Mode 01 requests only, same as any scan tool. A preset can only
-choose among the PIDs below. Engine.read_did (UDS 0x22, also read-only) is used only by
+Read-only: standard OBD-II Mode 01 requests, same as any scan tool, plus five Mode 06 requests
+for misfire counts (06 A0, 06 A2-A5; CarHealth). A preset can only choose among the PIDs below. Engine.read_did (UDS 0x22, also read-only) is used only by
 probe_oil.py until the oil-temperature identifier is confirmed on the car.
 """
 import argparse
@@ -82,6 +82,9 @@ def u16(d, i):
     return d[i] * 256 + d[i + 1]
 
 
+FUEL_STATUS = {1, 2, 4, 8, 16}
+
+
 # pid: [(column, decoder(data_after_pid) -> value or None), ...]
 PIDS = {
     0x04: [("load_pct", lambda d: d[0] * 100 / 255)],
@@ -109,6 +112,10 @@ PIDS = {
     0x46: [("ambient_c", lambda d: d[0] - 40)],
     0x49: [("pedal_pct", lambda d: d[0] * 100 / 255)],
     0x56: [("lt_o2s2_trim_pct", lambda d: (d[0] - 128) * 100 / 128)],
+    0x2E: [("purge_pct", lambda d: d[0] * 100 / 255)],
+    # Fuel system 1: 1 open loop (cold), 2 closed loop, 4 open loop (load or fuel cut),
+    # 8 open loop (fault), 16 closed loop with a fault. Anything else is left blank.
+    0x03: [("fuel_status", lambda d: d[0] if d[0] in FUEL_STATUS else None)],
     # Boost pressure control: multi-frame reply. Absolute kPa; boost psi = (kPa - baro) / 6.895
     0x70: [("boost_cmd_kpa", lambda d: u16(d, 1) / 32 if d[0] & 0x01 else None),
            ("boost_act_kpa", lambda d: u16(d, 3) / 32 if d[0] & 0x02 else None)],
@@ -223,6 +230,131 @@ class PiHealth:
 
 def _round1(x):
     return None if x is None else round(float(x), 1)
+
+
+# ---------- the car's own health: Mode 01 status values and Mode 06 misfire counts ----------
+
+CAR_EVERY = 60.0        # seconds between readings of the light, the monitors and the misfire counts
+# Readiness monitors (SAE J1979, PID 01 and 41). Byte B bits 0-2: available, bits 4-6: not complete.
+MONITORS_B = ["misfire", "fuel_system", "components"]
+# Spark ignition, bytes C (available) and D (not complete), bit 0 first
+MONITORS_CD = ["catalyst", "heated_catalyst", "evap", "secondary_air", "ac", "o2_sensor", "o2_heater", "egr_vvt"]
+# Mode 06, the only requests approved (Dec 15): which misfire tests exist, and cylinders 1-4
+MISFIRE_SUPPORT_MID = 0xA0
+MISFIRE_MIDS = [0xA2, 0xA3, 0xA4, 0xA5]
+TID_AVG_10, TID_THIS_CYCLE = 0x0B, 0x0C   # average of the last 10 driving cycles / this (or the last) one
+
+
+def mil_and_codes(data):
+    """PID 01 byte A: (check-engine light on, stored-code count), or (None, None)."""
+    if not data:
+        return None, None
+    return bool(data[0] & 0x80), data[0] & 0x7F
+
+
+def monitors(data):
+    """PID 01 / 41 bytes B-D -> {monitor: complete} for the monitors this engine has, or None."""
+    if data is None or len(data) < 4:
+        return None
+    b, c, d = data[1], data[2], data[3]
+    out = {name: not b & (0x10 << i) for i, name in enumerate(MONITORS_B) if b & (1 << i)}
+    if b & 0x08:        # compression ignition: bytes C and D name other monitors (this car is petrol)
+        return out
+    out.update({name: not d & (1 << i) for i, name in enumerate(MONITORS_CD) if c & (1 << i)})
+    return out
+
+
+def u16_or_none(data):
+    return u16(data, 0) if data is not None and len(data) >= 2 else None
+
+
+def u8_or_none(data):
+    return data[0] if data else None
+
+
+def supported_mids(data):
+    """06 A0: the misfire test IDs (A1-C0) the engine supports."""
+    if data is None or len(data) < 4:
+        return set()
+    bits = int.from_bytes(data[:4], "big")
+    return {0xA1 + i for i in range(32) if bits & (1 << (31 - i))}
+
+
+def misfire_counts(mid, data):
+    """One cylinder's Mode 06 reply -> (this cycle, average of the last 10), None where missing.
+    The reply is 9-byte records (MID, TID, unit, value, min, max); Engine.request already took off
+    the first MID. Anything laid out differently records nothing rather than a guess."""
+    if not data:
+        return None, None
+    raw = bytes([mid]) + bytes(data)
+    if len(raw) % 9 or any(raw[i] != mid for i in range(0, len(raw), 9)):
+        return None, None
+    found = {raw[i + 1]: u16(raw, i + 3) for i in range(0, len(raw), 9)}
+    return found.get(TID_THIS_CYCLE), found.get(TID_AVG_10)
+
+
+class CarHealth:
+    """The car's own health over one drive, kept in the drive's .json as "car": the check-engine
+    light and stored-code count, the readiness monitors (since codes were cleared, and this drive),
+    distance and warm-ups since codes were cleared, distance with the light on, and Mode 06 misfire
+    counts per cylinder. Read once at the drive's start and every CAR_EVERY seconds. Read-only
+    requests only, and only Mode 01 values the car lists as supported; Mode 06 stops for the drive
+    when the engine doesn't answer it. A request that fails leaves its field null."""
+
+    def __init__(self, engine, supported):
+        self.engine, self.supported = engine, set(supported)
+        self.block = {"mil": None, "dtc_count": None, "ready": None, "this_drive": None,
+                      "km_since_cleared": None, "warmups_since_cleared": None, "km_with_mil": None,
+                      "misfires": None}
+        self.mids = []
+        self.last = None
+
+    def _ask(self, pid, service=0x01):
+        if service == 0x01 and pid not in self.supported:
+            return None
+        try:
+            return self.engine.request(pid, service)
+        except Exception:       # never stop a drive over a health reading
+            return None
+
+    def start(self, now):
+        b = self.block
+        b["km_with_mil"] = u16_or_none(self._ask(0x21))
+        b["warmups_since_cleared"] = u8_or_none(self._ask(0x30))
+        b["km_since_cleared"] = u16_or_none(self._ask(0x31))
+        mids = supported_mids(self._ask(MISFIRE_SUPPORT_MID, 0x06))
+        self.mids = [m for m in MISFIRE_MIDS if m in mids]
+        self.update(now, force=True)
+
+    def update(self, now, force=False):
+        """Read the values that change during a drive; True if it did (at most every CAR_EVERY)."""
+        if not force and self.last is not None and now - self.last < CAR_EVERY:
+            return False
+        self.last = now
+        data = self._ask(0x01)
+        if data is not None:
+            self.block["mil"], self.block["dtc_count"] = mil_and_codes(data)
+            self.block["ready"] = monitors(data)
+        this_drive = monitors(self._ask(0x41))
+        if this_drive is not None:
+            self.block["this_drive"] = this_drive
+        if self.mids:
+            counts = [misfire_counts(m, self._ask(m, 0x06)) for m in self.mids]
+            if all(c == (None, None) for c in counts):
+                self.mids = []          # not answering: stop asking for the rest of this drive
+            else:
+                self.block["misfires"] = {"this_cycle": [c[0] for c in counts], "avg_10": [c[1] for c in counts]}
+        return True
+
+    def summary(self):
+        """A compact copy for status.json, so the phone's status reply stays small."""
+        b = self.block
+        ready = b["ready"] or {}
+        misfires = b["misfires"] or {}
+        return {"mil": b["mil"], "codes": b["dtc_count"], "ready": sum(ready.values()), "monitors": len(ready),
+                "not_ready": [name for name, done in ready.items() if not done],
+                "km_cleared": b["km_since_cleared"], "warmups": b["warmups_since_cleared"],
+                "misfires": misfires.get("this_cycle"), "misfires_avg": misfires.get("avg_10")}
 
 
 class NegativeResponse(Exception):
@@ -472,6 +604,9 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
     pi = PiHealth(up_s)
     pi.sample(0.0, time.monotonic())
     meta["pi"] = pi.block                # the same dict: every write_meta saves its latest readings
+    car = CarHealth(engine, supported)
+    car.start(time.monotonic())
+    meta["car"] = car.block              # same: saved with every .json refresh
     write_meta(meta_path, meta)
     name = f"{daydir.name}/{csv_path.name}"
     log(f"drive started -> {name} (tag '{meta['tag']}', preset '{preset['name']}', "
@@ -485,7 +620,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
     seen_at = {}         # column -> when it was last read (monotonic), for the live snapshot
     prev_ok = None       # clock_ok on the previous row
     status.update(force=True, state="logging", drive=name, rows=0, elapsed_s=0,
-                  preset=meta["preset"], rows_per_s=None)
+                  preset=meta["preset"], rows_per_s=None, car=car.summary())
     with open(csv_path, "x", newline="", buffering=1) as f:   # "x": never truncate an existing file
         writer = csv.DictWriter(f, fieldnames=columns, restval="")
         writer.writeheader()
@@ -536,6 +671,8 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
                         write_meta(meta_path, meta)
                         log("publishing switched off: this drive stays private")
                 pi.sample(now - t0, now)
+                if car.update(now):
+                    status.update(car=car.summary())
                 if now - last_live >= LIVE_FILE_EVERY:
                     live.logging(name, latest, seen_at)
                     last_live = now

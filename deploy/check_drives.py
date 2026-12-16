@@ -57,6 +57,34 @@ def _pi(v):
             and (flags is None or (isinstance(flags, list) and set(flags) <= PI_FLAGS)))
 
 
+# The car's health record ("car", carpi_logger.CarHealth): the readiness monitor names (a test keeps
+# them the same as the logger's), whole non-negative numbers, and at most 8 cylinders of misfires.
+CAR_MONITORS = {"misfire", "fuel_system", "components", "catalyst", "heated_catalyst", "evap",
+                "secondary_air", "ac", "o2_sensor", "o2_heater", "egr_vvt"}
+CAR_COUNTS = {"dtc_count", "km_since_cleared", "warmups_since_cleared", "km_with_mil"}
+
+
+def _count(v):
+    return v is None or (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10**7)
+
+
+def _monitors(v):
+    return v is None or (isinstance(v, dict) and set(v) <= CAR_MONITORS
+                         and all(isinstance(x, bool) for x in v.values()))
+
+
+def _misfires(v):
+    return v is None or (isinstance(v, dict) and set(v) <= {"this_cycle", "avg_10"} and all(
+        isinstance(xs, list) and len(xs) <= 8 and all(_count(x) for x in xs) for xs in v.values()))
+
+
+def _car(v):
+    return (isinstance(v, dict) and set(v) <= CAR_COUNTS | {"mil", "ready", "this_drive", "misfires"}
+            and (v.get("mil") is None or isinstance(v["mil"], bool))
+            and all(_count(v.get(k)) for k in CAR_COUNTS)
+            and _monitors(v.get("ready")) and _monitors(v.get("this_drive")) and _misfires(v.get("misfires")))
+
+
 META = {                       # key -> check; anything else in a drive's .json fails
     "start": _text, "end": _text, "start_corrected": _text, "tag": _text, "follows": _text,
     "request_id": lambda v: _text(v, SHORT), "ended_by": lambda v: _text(v, SHORT),
@@ -68,6 +96,7 @@ META = {                       # key -> check; anything else in a drive's .json 
     "weights": lambda v: isinstance(v, dict) and len(v) <= 256
                and all(_text(k, SHORT) and _number(w) for k, w in v.items()),
     "pi": _pi,
+    "car": _car,
 }
 
 

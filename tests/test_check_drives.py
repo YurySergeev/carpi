@@ -92,6 +92,44 @@ def test_a_bad_power_record_fails(tree, pi):
     _only_problem(tree, "'pi'")
 
 
+CAR = {"mil": False, "dtc_count": 0,
+       "ready": {"misfire": True, "catalyst": True, "evap": False, "o2_sensor": True},
+       "this_drive": {"catalyst": False, "evap": False},
+       "km_since_cleared": 1834, "warmups_since_cleared": 41, "km_with_mil": 0,
+       "misfires": {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]}}
+
+
+def test_the_cars_health_record_passes(tree):
+    _meta(tree, car=CAR)
+    assert cd.problems(tree) == []
+    _meta(tree, car=dict.fromkeys(CAR))                       # a car that answered none of it
+    assert cd.problems(tree) == []
+    _meta(tree, car=dict(CAR, misfires={"this_cycle": [None, 2, None, 0], "avg_10": [0, 0, 0, 0]}))
+    assert cd.problems(tree) == []
+
+
+@pytest.mark.parametrize("car", [
+    "ok", dict(CAR, html="<b>"), dict(CAR, mil="no"), dict(CAR, dtc_count="0"), dict(CAR, dtc_count=-1),
+    dict(CAR, km_since_cleared=1.5), dict(CAR, ready={"<script>": True}), dict(CAR, ready={"evap": "yes"}),
+    dict(CAR, misfires={"this_cycle": [0] * 9}), dict(CAR, misfires={"other": [0]}),
+])
+def test_a_bad_car_record_fails(tree, car):
+    _meta(tree, car=car)
+    _only_problem(tree, "'car'")
+
+
+def test_monitor_names_match_the_logger():
+    sys.path.insert(0, str(ROOT))
+    import carpi_logger
+    assert cd.CAR_MONITORS == set(carpi_logger.MONITORS_B + carpi_logger.MONITORS_CD)
+
+
+def test_purge_and_fuel_system_columns_pass(tree):
+    path = tree / "2026-09-26" / "drive-231349.csv"
+    path.write_text("time,elapsed_s,rpm,purge_pct,fuel_status\n2026-09-26T23:13:49.000,0.0,800,12.5,2\n")
+    assert cd.problems(tree) == []
+
+
 def test_power_flag_names_match_the_pi(tree):
     sys.path.insert(0, str(ROOT))
     import carpi_system

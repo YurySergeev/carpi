@@ -62,16 +62,16 @@ def test_drive_names_match_the_upload_safety_check():
         assert ours == theirs, name
 
 
-def test_the_list_is_newest_first_15_at_a_time(tmp_path):
+def test_the_list_is_newest_first_a_page_at_a_time(tmp_path):
     logs = tmp_path / "logs"
     ids = [f"2026-10-{d:02d}/drive-0{h}0000" for d in range(1, 11) for h in (7, 8)]     # 20 drives
     for drive_id in ids + ["drive-2026-09-25_203526"]:
         save(logs, drive_id, rows=3)
     newest = sorted(ids, reverse=True)
     first = cd.list_drives(logs)
-    assert [d["id"] for d in first["drives"]] == newest[:15] and first["more"]
+    assert [d["id"] for d in first["drives"]] == newest[:cd.PAGE] and first["more"]
     rest = cd.list_drives(logs, before=first["drives"][-1]["id"])
-    assert [d["id"] for d in rest["drives"]] == newest[15:] + ["drive-2026-09-25_203526"]
+    assert [d["id"] for d in rest["drives"]] == newest[cd.PAGE:] + ["drive-2026-09-25_203526"]
     assert not rest["more"]
     with pytest.raises(ValueError, match="before"):
         cd.list_drives(logs, before="../x")
@@ -88,7 +88,8 @@ def test_list_entries_come_from_each_drives_json(tmp_path):
     assert r["current"] == "2026-10-06/drive-181502"
     assert b == {"id": "2026-10-06/drive-171502", "day": "2026-10-06", "time": "17:15", "duration_s": 2.5,
                  "rows": 20, "tag": "post-pcv", "preset": "Full (default)", "complete": False, "private": True,
-                 "power": None, "uv_s": None, "ready_s": None}      # recorded before the power record
+                 "power": None, "uv_s": None, "ready_s": None,       # recorded before the power record
+                 "mil": None, "codes": None, "misfires": None}        # ... and before the car record
     assert a["tag"] is None and a["complete"] and not a["private"] and a["time"] == "18:15"
 
 
@@ -107,6 +108,25 @@ def test_list_entries_carry_the_power_record(tmp_path, pi, power):
     assert entry["power"] == power
     assert entry["uv_s"] == pi.get("under_voltage_first_s")
     assert entry["ready_s"] == pi.get("logger_up_s")
+
+
+def test_list_entries_carry_the_cars_health(tmp_path):
+    logs = tmp_path / "logs"
+    save(logs, "2026-12-16/drive-080000", meta={"car": {
+        "mil": True, "dtc_count": 2, "ready": {"evap": False}, "km_since_cleared": 12,
+        "misfires": {"this_cycle": [0, 0, 4, 0], "avg_10": [0, 0, 1, 0]}}})
+    save(logs, "2026-12-16/drive-090000", meta={"car": {"mil": False, "dtc_count": 0, "misfires": None}})
+    a, b = cd.list_drives(logs)["drives"]
+    assert (a["mil"], a["codes"], a["misfires"]) == (False, 0, None)
+    assert (b["mil"], b["codes"], b["misfires"]) == (True, 2, [0, 0, 4, 0])
+
+
+@pytest.mark.parametrize("car", ["broken", {"mil": "yes", "dtc_count": "2", "misfires": {"this_cycle": "x"}}])
+def test_a_garbled_car_record_is_ignored(tmp_path, car):
+    logs = tmp_path / "logs"
+    save(logs, "2026-12-16/drive-080000", meta={"car": car})
+    [entry] = cd.list_drives(logs)["drives"]
+    assert (entry["mil"], entry["codes"], entry["misfires"]) == (None, None, None)
 
 
 def test_a_garbled_power_record_is_ignored(tmp_path):
@@ -226,7 +246,12 @@ def test_replies_stay_under_4_kb(pi, monkeypatch):
             "preset": {"name": "Pulls (boost & timing)"},
             "pi": {"logger_up_s": 1234.5, "drive_start_s": 12345.6, "under_voltage_first_s": 12345.6,
                    "power_flags": ["under-voltage", "clock capped", "throttled", "soft temperature limit"],
-                   "cpu_temp_max_c": 85.5}})
+                   "cpu_temp_max_c": 85.5},
+            "car": {"mil": True, "dtc_count": 127, "km_since_cleared": 65535, "warmups_since_cleared": 255,
+                    "km_with_mil": 65535, "ready": dict.fromkeys(["misfire", "fuel_system", "components",
+                    "catalyst", "heated_catalyst", "evap", "secondary_air", "ac", "o2_sensor", "o2_heater",
+                    "egr_vvt"], False), "this_drive": None,
+                    "misfires": {"this_cycle": [65535] * 8, "avg_10": [65535] * 8}}})
     longest = {"kind": "pull", "level": "info", "t0": 12345.6, "t1": 12399.9, "ongoing": False,
                "text": "6,500→6,800 rpm, peak 24.9 psi, min timing -12.5°, min λ 0.750 (shifts excluded)"}
     monkeypatch.setattr(carpi_stats.Drive, "events", lambda self: [dict(longest)] * 30)

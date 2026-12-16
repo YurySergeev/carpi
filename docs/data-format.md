@@ -6,7 +6,7 @@ Each drive produces two files in a folder for its day, named after the drive's s
 
 One row per poll loop. Which columns exist, and how often each is filled, depends on the drive's preset ([phone-config.md](phone-config.md)). Values at the preset's top weight appear in every row. The others are blank on the rows where they weren't read (`df.ffill()` fills them).
 
-With the default preset, which matches every drive logged before presets existed, that's about 7.7 rows/s on this car. The "fast" columns below appear in every row. The "slow" ones rotate, so each refreshes about every 1.6 s.
+With the default preset, which matches every drive logged before presets existed (plus `purge_pct` and `fuel_status` from Dec 2026), that's about 7.7 rows/s on this car. The "fast" columns below appear in every row. The "slow" ones rotate, so each refreshes about every 1.6 s.
 
 | Column | PID | Decoding (A, B, … = data bytes) | Unit | Rate (default preset) |
 | --- | --- | --- | --- | --- |
@@ -40,6 +40,8 @@ With the default preset, which matches every drive logged before presets existed
 | `lt_o2s2_trim_pct` | 0x56 | (A−128)·100/128 | % | slow |
 | `abs_load_pct` | 0x43 | (256A+B)·100/255 | % | slow |
 | `run_time_s` | 0x1F | 256A+B | s | slow |
+| `purge_pct` | 0x2E | A·100/255, commanded EVAP purge (Dec 2026 on) | % | slow |
+| `fuel_status` | 0x03 | A, fuel system 1: 1 open loop (cold), 2 closed loop, 4 open loop (load or fuel cut), 8 open loop (fault), 16 closed loop with a fault; other values blank (Dec 2026 on) | code | slow |
 
 The Pi has no real-time clock, so `time` can be wrong until NTP syncs. Use `elapsed_s` for analysis and `clock_ok` to know when `time` is trustworthy.
 
@@ -69,6 +71,13 @@ Refreshed every 30 s (drives from Dec 2026 on): `pi`, the Pi's own health over t
 - `cpu_temp_max_c`: the highest CPU temperature read (every 5 s).
 
 The record is saved with the regular refresh, not the moment a flag appears: the supply sags as the ignition turns off, so an `under_voltage_first_s` in a drive's last seconds is that sag, not a problem while driving.
+
+Read at the drive's start and every 60 s, refreshed with the `.json` (drives from Dec 2026 on): `car`, the car's own health. Read-only requests only: Mode 01, plus Mode 06 `A0` and `A2`–`A5`. Any field the engine didn't answer is `null`.
+
+- `mil`: the check-engine light is on. `dtc_count`: how many trouble codes are stored (not which; CarPi doesn't read codes).
+- `ready`: readiness monitors since codes were last cleared (PID 01), `{monitor: complete}` for the monitors this engine has: `misfire`, `fuel_system`, `components`, `catalyst`, `heated_catalyst`, `evap`, `secondary_air`, `ac`, `o2_sensor`, `o2_heater`, `egr_vvt`. `this_drive`: the same for this drive cycle (PID 41).
+- `km_since_cleared` (PID 31), `warmups_since_cleared` (PID 30), `km_with_mil` (PID 21).
+- `misfires`: Mode 06 misfire counts per cylinder, `{"this_cycle": [...], "avg_10": [...]}`: this (or the last) driving cycle, and the average of the last 10. `null` if the engine doesn't answer Mode 06; the logger then stops asking for that drive.
 
 ## Tags
 

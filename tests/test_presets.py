@@ -12,12 +12,15 @@ def _rates(weights, rows=1200):
     return {p: counts[p] / rows for p in weights}
 
 
-def test_default_reproduces_old_fast_slow_polling():
+def test_default_keeps_the_old_fast_list_and_rotates_the_slow_values():
+    """The default still polls like the logger before presets: the 12 fast values every row, each
+    slow value once every 12 rows. Purge and fuel-system status joined the slow ones in Dec 2026."""
     old_fast = ["0C", "0B", "70", "04", "0E", "06", "44", "34", "23", "49", "11", "0D"]
-    old_slow = ["05", "0F", "07", "42", "33", "46", "2F", "3C", "15", "56", "43", "1F"]
+    slow = ["05", "0F", "07", "42", "33", "46", "2F", "3C", "15", "56", "43", "1F", "2E", "03"]
     s = cp.Schedule(cp.DEFAULT["weights"])
-    for i in range(36):
-        assert s.next_row() == old_fast + [old_slow[i % 12]]
+    rows = [s.next_row() for _ in range(36)]
+    assert all(r[:12] == old_fast for r in rows)
+    assert sorted(p for r in rows for p in r[12:]) == sorted(slow * 3)
 
 
 def test_rates_follow_weights():
