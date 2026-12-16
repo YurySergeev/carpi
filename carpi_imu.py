@@ -67,6 +67,10 @@ class I2C:
         os.write(self.fd, bytes([reg]))
         return os.read(self.fd, n)
 
+    def send(self, data):
+        """Write raw bytes in one transaction (no register): the Modulino Buzzer (carpi_beep.py)."""
+        os.write(self.fd, bytes(data))
+
     def close(self):
         os.close(self.fd)
 

@@ -243,6 +243,7 @@ class DemoLink {
     return {
       status: this.status(),
       sync: this.syncStatus(),
+      beep: { on: this.beepOn !== false, buzzer: "found" },
       system: {
         cpu_temp_c: j(busy ? 54 : 47, 1.2), cpu_pct: j(busy ? 17 : 3, busy ? 5 : 1.5), cpu_mhz: mhz,
         cpu_max_mhz: 1800, cores: 4, load_1m: j(busy ? 0.62 : 0.08, 0.05), mem_pct: j(busy ? 23 : 18, 0.4),
@@ -390,7 +391,7 @@ class DemoLink {
     await new Promise((r) => setTimeout(r, 150));
     const fail = (error) => { throw new Error(error); };
     switch (cmd) {
-      case "hello": return { ok: true, protocol: 7, catalog: this.catalog, max_weight: 20, ...this.state() };
+      case "hello": return { ok: true, protocol: 8, catalog: this.catalog, max_weight: 20, ...this.state() };
       case "state": return { ok: true, ...this.state() };
       case "status": return { ok: true, ...this.live() };
       case "live": return { ok: true, live: this.liveValues(args.cols) };
@@ -418,6 +419,12 @@ class DemoLink {
         for (const k of keys) this.upload[k] = args[k];
         return { ok: true, sync: this.syncStatus() };
       }
+      case "beep": {                      // same shape as carpi_beep.Beeps.status()
+        if (typeof args.on !== "boolean") fail("on: true or false");
+        this.beepOn = args.on;
+        return { ok: true, beep: { on: args.on, buzzer: "found" } };
+      }
+      case "beep_test": return { ok: true, beep: { on: this.beepOn !== false, buzzer: "found" }, started: true };
       case "upload_now": {
         const u = this.upload;
         Object.assign(u, { state: "uploading", error: null, attempt: Date.now() });
@@ -523,6 +530,8 @@ function applyState(msg) {
   if ("clock" in msg) app.clock = msg.clock;
   if ("sync" in msg) { if (!app.syncBusy) app.sync = msg.sync; }    // a reply on its way wins
   else if ("protocol" in msg) app.sync = null;                       // a Pi without uploads (protocol < 5)
+  if ("beep" in msg) { if (!app.beepBusy) app.beep = msg.beep; }
+  else if ("protocol" in msg) app.beep = null;                       // a Pi without beeps (protocol < 8)
   if (msg.presets) app.presets = msg.presets;
   if ("active" in msg) app.active = msg.active;
   if ("tag" in msg) app.tag = msg.tag;
@@ -1652,6 +1661,7 @@ function renderSettings() {
   renderWifi(on);
   renderPiInfo(on);
   renderUploads();
+  renderBeeps();
 }
 
 function renderWifi(on) {
@@ -1747,6 +1757,52 @@ function renderUploads() {
   $("#up-auto").disabled = $("#up-publish").disabled = !on || app.syncBusy;
   $("#up-now").disabled = !on || app.syncBusy || !s.set_up || s.state === "uploading";
 }
+
+// ---- beeps (protocol 8, carpi_beep.py): the optional Modulino Buzzer ----
+const BUZZER = {
+  found: ["ok", "Buzzer found", ""],
+  "not found": ["warn", "No buzzer", "Nothing answers on the motion sensor's I2C bus at 0x1E: check the buzzer's cable."],
+  unknown: ["", "Not tried yet", "The Pi tries the buzzer the first time something beeps; Test beeps tries it now."],
+};
+
+function renderBeeps() {
+  const b = app.beep, card = $("#beeps-card");
+  card.hidden = !b;
+  if (!b) return;
+  const on = connected() && num(app.protocol) && app.protocol >= 8;
+  card.classList.toggle("is-off", !on);
+  const [kind, label, hint] = on ? BUZZER[b.buzzer] || BUZZER.unknown : ["", "—", ""];
+  chip($("#beep-chip"), kind, label, kind === "ok");
+  $("#beep-hint").textContent = hint;
+  $("#beep-hint").hidden = !hint;
+  if (!app.beepBusy) $("#beep-on").checked = b.on !== false;
+  $("#beep-on").disabled = $("#beep-test").disabled = !on || app.beepBusy;
+}
+
+async function beepRequest(cmd, args) {
+  app.beepBusy = true;
+  renderSettings();
+  try {
+    const r = await app.link.request(cmd, args);
+    app.beep = r.beep;
+    return r;
+  } catch (e) {
+    toast(e.message, true);
+    return null;
+  } finally {
+    app.beepBusy = false;
+    renderSettings();                              // also puts a refused switch back
+  }
+}
+
+$("#beep-on").addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  if (await beepRequest("beep", { on })) toast(on ? "Beeps on" : "Beeps off: the Pi stays quiet, problems too");
+});
+
+$("#beep-test").addEventListener("click", async () => {
+  if (await beepRequest("beep_test")) toast("Playing all four: ready, recording, sensors ready, problem");
+});
 
 function sshTarget() {
   const n = app.net || {};

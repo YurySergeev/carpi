@@ -81,6 +81,8 @@ Three small parts add what the car can't report. Each is optional: with none plu
 - **Motion sensor** (MPU-6050): `carpi_imu.py` reads it 100 times a second over I2C; each row gets the average and the peak since the row before. It can be mounted any way round: it learns "down" from gravity while the car is stopped, and "forward" from the first few seconds of speeding up or braking in a straight line (matched against the car's own speed). It keeps that in `~/carpi/imu_alignment.json` and checks it again each drive, so moving the sensor is noticed and learned again. Until it's aligned, only its raw axes are recorded.
 - **Clock** (`carpi_clock.py`): the Pi 4 has no clock of its own. At start-up the logger takes the time from the PiRTC chip, but only if CarPi itself last set the chip from a good source (`~/carpi/rtc.json`), and the time is plausible. When the internet hasn't set the time, the first good GPS fix does, once per boot. Whenever the time is good (internet, GPS or the phone), the logger writes it to the chip. The drive's `.json` says where its time came from (`"clock"`).
 
+- **Buzzer** (Arduino Modulino Buzzer, chained off the motion sensor on bus 6): `carpi_beep.py`, run by the Bluetooth service because that keeps going when the logger can't. 1 short: ready; 2 short: recording; 5 quick: GPS fix and sensor aligned; 1 long every 2 minutes: a problem. Switched on and off from the phone ([phone-config.md](phone-config.md)).
+
 `carpi_sensors.py` ties them together for the logger. Points of interest, the phone, the analyzer and the dyno use the new columns; see [data-format.md](data-format.md).
 
 ## VW-specific reads (UDS)
@@ -101,6 +103,7 @@ Some values, like oil temperature, aren't in standard OBD-II on this car. `Engin
 | `~/carpi/upload.json` | phone | `{auto, publish}`: the Uploads card's two switches (missing = both on) |
 | `~/carpi/imu_alignment.json` | logger | how the motion sensor is mounted: "up" and "forward" in its own axes |
 | `~/carpi/rtc.json` | logger | when CarPi last set the PiRTC, and from what (internet, GPS or phone) |
+| `~/carpi/beep.json` | phone | `{on}`: the Beeps switch (missing = on) |
 | `~/carpi/logs/.git` | `carpi_sync.py` | makes `logs` a checkout of the private `carpi-data` repo ([data-sync.md](data-sync.md)) |
 | `~/.ssh/carpi_data`, `~/.ssh/known_hosts_github` | `carpi_sync.py --keygen` | the Pi's upload key (it can write `carpi-data` only) and GitHub's pinned host key |
 | `~/carpi/probes/` | probes | `probe_addressing.py` and `probe_oil.py` results |

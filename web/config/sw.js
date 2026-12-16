@@ -1,6 +1,6 @@
 // Offline copy of the config page: network first (so updates arrive), cache when there's no signal.
-const CACHE = "carpi-config-v13";   // bump with the ?v= in index.html
-const FILES = ["./", "index.html", "config.css?v=13", "config.js?v=13", "analysis.js?v=13", "manifest.webmanifest", "icon.svg"];
+const CACHE = "carpi-config-v14";   // bump with the ?v= in index.html
+const FILES = ["./", "index.html", "config.css?v=14", "config.js?v=14", "analysis.js?v=14", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

@@ -438,3 +438,48 @@ def test_analysis_is_unavailable_without_the_backend(tmp_path):
     for cmd in ("drives", "analysis", "analysis_map", "poi"):
         r = _ask(_ctl(tmp_path), rid=1, cmd=cmd)
         assert not r["ok"] and "update CarPi" in r["error"]
+
+
+# ---------- beeps (protocol 8, carpi_beep.Beeps) ----------
+
+def _beep_ctl(tmp_path):
+    import carpi_beep
+    played = []
+
+    class Player:
+        def play(self, names):
+            played.extend(names)
+
+    class Buzzer:
+        found = True
+
+    beeps = carpi_beep.Beeps(tmp_path / "beep.json", player=Player(), buzzer=Buzzer())
+    return cc.Controller(cp.Store(tmp_path), tmp_path / "status.json", beeps=beeps), played
+
+
+def test_protocol_8_and_beeps_in_hello_and_state(tmp_path):
+    ctl, _ = _beep_ctl(tmp_path)
+    h = _ask(ctl, rid=1, cmd="hello")
+    assert cc.PROTOCOL >= 8 and h["protocol"] == cc.PROTOCOL
+    assert h["beep"] == {"on": True, "buzzer": "found"}
+    assert _ask(ctl, rid=2, cmd="state")["beep"]["on"] is True
+    assert _ask(ctl, rid=3, cmd="status")["beep"]["buzzer"] == "found"     # the dashboard's poll too
+
+
+def test_the_beeps_switch_and_test(tmp_path):
+    ctl, played = _beep_ctl(tmp_path)
+    r = _ask(ctl, rid=1, cmd="beep", on=False)
+    assert r["ok"] and r["beep"] == {"on": False, "buzzer": "found"}
+    assert json.loads((tmp_path / "beep.json").read_text()) == {"on": False}
+    r = _ask(ctl, rid=2, cmd="beep_test")
+    assert r["ok"] and r["started"] and played == ["ready", "recording", "sensors", "problem"]
+    for bad in ({}, {"on": "yes"}, {"on": 1}):
+        r = _ask(ctl, rid=3, cmd="beep", **bad)
+        assert not r["ok"] and "true or false" in r["error"]
+    assert json.loads((tmp_path / "beep.json").read_text()) == {"on": False}
+
+
+def test_beeps_unavailable_without_the_backend(tmp_path):
+    ctl = _ctl(tmp_path)
+    assert "beep" not in _ask(ctl, rid=1, cmd="hello")
+    assert not _ask(ctl, rid=2, cmd="beep_test")["ok"]

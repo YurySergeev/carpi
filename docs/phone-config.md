@@ -95,6 +95,9 @@ The **Settings** tab controls the Pi itself over the same Bluetooth link. Becaus
   - **Publish new drives** (on by default). Off: drives are still backed up, but marked `"publish": false` and left off the analyzer. This includes the drive being recorded when you switch it off, even if you switch it back on before the drive ends.
   - **Upload now** works with automatic uploads off too. The drive being recorded uploads after it ends, usually early in the next drive.
   - Setup, and how to hide a drive that's already public: [data-sync.md](data-sync.md).
+- **Beeps** (protocol 8, with the optional Arduino Modulino Buzzer; `carpi_beep.py`). 1 short: ready (the logger is waiting for the car). 2 short: recording (a drive's first rows are saved). 5 quick, higher: the GPS has a fix and the motion sensor is aligned (once a drive). 1 long, low, every 2 minutes while it lasts: a problem (no CAN HAT or the CAN link down, the logger not running, under 1 GB free on the SD card).
+  - **Beep** (on by default, `~/carpi/beep.json`): off silences all of them, problems too. Handy on the bench without the CAN HAT, which counts as a problem.
+  - **Test beeps** plays all four once, even with beeps off. The chip says whether the buzzer answered.
 - **Power.** **Restart**, and **Shut down**: tap it before turning the car off, so the Pi closes its files and powers off cleanly instead of losing power mid-write. It stays off until the car's power comes back. Both ask first, reply, and act two seconds later.
 
 **One-time setup.** The Bluetooth service runs as the ordinary user `carpi`, so these changes need explicit permission. In an SSH session on the Pi, after `git pull`:

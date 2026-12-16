@@ -66,6 +66,11 @@ Analysis (protocol 6; carpi_drives.Drives runs carpi_stats.py in a background th
                            (carpi_poi.py): {poi: {id, state, trip, points: [{kind, level, t0, t1,
                            text}], points_total}}. state: ready | pending (being worked out: ask
                            again) | recording | none | error
+
+Beeps (protocol 8; carpi_beep.Beeps, the Modulino Buzzer):
+  beep      on             true/false: beeps on or off (~/carpi/beep.json). Replies {beep: {on,
+                           buzzer: found | not found | unknown}}; hello, state and status carry the same.
+  beep_test                play all four sounds once, even with beeps off
 """
 import json
 import time
@@ -74,7 +79,7 @@ from pathlib import Path
 import carpi_net
 import carpi_presets as presets
 
-PROTOCOL = 7            # 2: the "live" request; 3: Wi-Fi, power and clock settings; 4: time zone; 5: uploads; 6: analysis; 7: points of interest
+PROTOCOL = 8            # 2: the "live" request; 3: Wi-Fi, power and clock settings; 4: time zone; 5: uploads; 6: analysis; 7: points of interest; 8: beeps
 POWER_DELAY_S = 2       # shut down / restart this long after replying, so the reply gets out
 UNAVAILABLE = "not available on this Pi: update CarPi (git pull) and run  sudo ~/carpi/pi-setup/install.sh"
 SERVICE_UUID = "6c2a0001-4f3b-4d1e-9a57-3c8e2b7d5f10"
@@ -124,12 +129,12 @@ def catalog():
 
 class Controller:
     def __init__(self, store, status_path, system=None, live_path=None, net=None, admin=None, uploads=None,
-                 stats=None):
+                 stats=None, beeps=None):
         """system: a callable returning {"system": {...}, "obd": {...}} (carpi_system.Sampler
         .snapshot), or None where there's no Pi to read (tests). live_path defaults to
         live.json next to the status file. net / admin / uploads / stats: carpi_net.Net,
         carpi_admin.Admin, carpi_sync.Uploads and carpi_drives.Drives, or None where they
-        aren't available."""
+        aren't available. beeps: carpi_beep.Beeps, or None."""
         self.store = store
         self.status_path = Path(status_path) if status_path else None
         self.system = system
@@ -140,6 +145,7 @@ class Controller:
         self.admin = admin
         self.uploads = uploads
         self.stats = stats
+        self.beeps = beeps
         self._after = None
 
     def take_after(self):
@@ -192,6 +198,8 @@ class Controller:
                 out["sync"] = self.uploads.status()
             except Exception as e:
                 out["sync"] = {"error": f"{type(e).__name__}: {e}"}
+        if self.beeps is not None:
+            out["beep"] = self.beeps.status()      # every poll: "found" shows up right after Test beeps
         return out
 
     def state(self):
@@ -241,6 +249,10 @@ class Controller:
         if cmd == "upload_now":
             status = self._need(self.uploads).start_now()
             return {"sync": {k: v for k, v in status.items() if k != "started"}, "started": True}
+        if cmd == "beep":
+            return {"beep": self._need(self.beeps).set(msg.get("on"))}
+        if cmd == "beep_test":
+            return {"beep": self._need(self.beeps).test(), "started": True}
         if cmd == "drives":
             return self._need(self.stats).drives(msg.get("before"))
         if cmd == "analysis":

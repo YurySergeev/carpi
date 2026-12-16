@@ -44,6 +44,7 @@ How the polling, ISO-TP, presets and state machine work: [docs/how-it-works.md](
 | GPS (optional) | Adafruit Ultimate GPS with USB (MTK3339, CP2102N), in a USB port, the puck on the dash |
 | Clock (optional) | Adafruit PiRTC (PCF8523) with a CR1220 cell, on the CAN HAT's pass-through pins 1–10 |
 | Motion sensor (optional) | Adafruit MPU-6050 (STEMMA QT) on I2C bus 6: pins 15 (SDA), 16 (SCL), 17 (3.3 V), 20 (GND), stuck down firmly at any angle |
+| Buzzer (optional) | Arduino Modulino Buzzer, chained off the motion sensor's second STEMMA QT socket (bus 6, address 0x1E): beeps for ready, recording, sensors ready and problems |
 
 The bus is 500 kbps high-speed CAN with 11-bit IDs (ISO 15765-4). The optional parts need `sudo ~/carpi/pi-setup/install.sh` and a reboot ([pi-setup](pi-setup/README.md)).
 
@@ -116,6 +117,7 @@ Full report: [docs/baseline-2026-09-25.md](docs/baseline-2026-09-25.md)
 | --- | --- |
 | `carpi_logger.py`, `carpi_presets.py` | The logger on the Pi, and the presets that choose what it reads |
 | `carpi_sensors.py`, `carpi_gps.py`, `carpi_imu.py`, `carpi_clock.py` | The optional GPS, motion sensor and PiRTC clock, read by the logger (standard library only) |
+| `carpi_beep.py` | The optional buzzer's beeps, run by the Bluetooth service |
 | `carpi_poi.py` | Each drive's points of interest, worked out on the Pi after the drive (`logs/poi/`) |
 | `carpi_ble.py`, `carpi_control.py`, `carpi_system.py`, `carpi_mgmt.py` | Bluetooth service for the phone page, its protocol, and the Pi/CAN readings it reports |
 | `carpi_net.py`, `carpi_admin.py`, `pi-setup/` | The Settings tab: Wi-Fi through NetworkManager, shut down/restart, the clock and time zone, and the one-time permission setup (`sudo ~/carpi/pi-setup/install.sh`) |

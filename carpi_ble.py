@@ -10,7 +10,9 @@ Wi-Fi (carpi_net.py, through NetworkManager), shuts down or restarts the Pi and 
 and time zone (carpi_admin.py); pi-setup/install.sh grants exactly those permissions. Its Uploads
 card switches automatic uploads and publishing (~/carpi/upload.json) and starts Upload now
 (carpi_sync.py). For the Analysis tab, a low-priority thread follows the drive being recorded and
-opens saved drives (carpi_drives.py, carpi_stats.py); it only reads. The protocol is in
+opens saved drives (carpi_drives.py, carpi_stats.py); it only reads. Once a second it checks
+whether the optional buzzer should beep (carpi_beep.py: ready, recording, sensors ready, problems);
+it runs here because this service keeps going even when the logger can't. The protocol is in
 carpi_control.py; the phone page is web/config/.
 
 BlueZ over D-Bus, standard Raspberry Pi OS packages only:
@@ -32,6 +34,7 @@ import argparse
 import json
 import signal
 import sys
+import time
 from pathlib import Path
 
 import dbus
@@ -41,6 +44,7 @@ import dbus.service
 from gi.repository import GLib
 
 import carpi_admin
+import carpi_beep
 import carpi_control
 import carpi_drives
 import carpi_mgmt
@@ -65,6 +69,7 @@ ROOT = "/org/carpi"
 DEFAULT_MTU = 23
 MGMT_INSTANCE = 1                 # advertising slot used when going through the kernel
 SAMPLE_EVERY_S = 2                # Pi health + can0 readings for the dashboard
+BEEP_EVERY_S = 1                  # carpi_beep: is there something to beep about?
 NOTIFY_GAP_MS = 15                # pause between reply notifications (see TxCharacteristic)
 
 
@@ -456,9 +461,19 @@ def main():
                                  sync_file=run_dir / "sync.json", trigger=run_dir / "sync-now")
     stats = carpi_drives.Drives(logs=home / "logs", status_file=args.status_file)
     stats.start()                          # its own low-priority thread: follows the drive being recorded
+    beeps = carpi_beep.Beeps(home / "beep.json")
+    beeps.start()                          # its own thread plays the sounds; the buzzer is optional
     controller = carpi_control.Controller(store, args.status_file, system=sampler.snapshot,
                                           net=carpi_net.Net(), admin=carpi_admin.Admin(), uploads=uploads,
-                                          stats=stats)
+                                          stats=stats, beeps=beeps)
+
+    def beep_tick():
+        try:
+            beeps.tick(time.monotonic(), controller.status(), sampler.snapshot())
+        except Exception as e:             # a beep must never stop the Bluetooth service
+            log(f"beeps: {type(e).__name__}: {e}")
+        return True
+    GLib.timeout_add_seconds(BEEP_EVERY_S, beep_tick)
     app = Application(bus)
     service = Service(bus, 0, carpi_control.SERVICE_UUID)
     tx = TxCharacteristic(bus, 1, service)
@@ -519,6 +534,7 @@ def main():
     finally:
         if kernel_ad:                      # BlueZ doesn't know about this one: remove it ourselves
             kernel_unadvertise(index)
+        beeps.close()
         try:
             agents.UnregisterAgent(agent.path)
         except dbus.exceptions.DBusException:

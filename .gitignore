@@ -11,6 +11,7 @@ tag.txt
 /upload.json
 /imu_alignment.json
 /rtc.json
+/beep.json
 
 # Private notes
 notes/

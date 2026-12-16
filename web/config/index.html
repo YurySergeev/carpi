@@ -9,9 +9,9 @@
   <meta name="robots" content="noindex">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="config.css?v=13">
-  <script src="config.js?v=13" defer></script>
-  <script src="analysis.js?v=13" defer></script>
+  <link rel="stylesheet" href="config.css?v=14">
+  <script src="config.js?v=14" defer></script>
+  <script src="analysis.js?v=14" defer></script>
 </head>
 <body>
   <div class="page">
@@ -241,6 +241,14 @@
           <a class="link" href="https://carpi-analyzer.onrender.com" target="_blank" rel="noopener">Open the analyzer ↗</a>
         </div>
         <p class="hint">The drive being recorded uploads after it ends.</p>
+      </section>
+
+      <section class="card" id="beeps-card" aria-live="polite" hidden>
+        <div class="card-head"><h2>Beeps</h2><span class="chip" id="beep-chip">—</span></div>
+        <label class="switch"><span>Beep</span><input type="checkbox" id="beep-on" role="switch"></label>
+        <p class="sub">1 short: ready · 2 short: recording · 5 quick: GPS and motion sensor ready · 1 long, every 2 minutes: a problem (no CAN link, the logger not running, the SD card nearly full). Off silences all of them.</p>
+        <div class="row wrap center"><button class="btn small" id="beep-test" type="button">Test beeps</button></div>
+        <p class="hint" id="beep-hint" hidden></p>
       </section>
 
       <section class="card" id="power-card">
