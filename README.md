@@ -17,6 +17,12 @@ I'm planning some mechanical work and eventually a Stage 1 tune on my 2017 A3 (E
 
 It took two tries. In July, a passive `candump` on the OBD port showed exactly one frame: the gateway's keep-alive. The car's J533 gateway keeps powertrain traffic off the port, so there's nothing to listen to. In September I came back and made CarPi ask for each value instead.
 
+## How it fits together
+
+![System map: the car's ECU and OBD-II port, CarPi's services and sensors on the Raspberry Pi, the phone app over Bluetooth LE, and the GitHub repos and Action that publish the analyzer and the drive viewer](docs/images/carpi-system.svg)
+
+Wiring, pin by pin, and the build steps: [docs/hardware.md](docs/hardware.md).
+
 ## What it does
 
 - **Polls the ECU over SocketCAN** with standard OBD-II requests (Mode 01 live data; Modes 03, 06 and 07 for trouble codes and misfire counts), including a small hand-rolled ISO-TP layer for multi-frame replies (boost pressure, misfire records).
@@ -46,7 +52,7 @@ How the polling, ISO-TP, presets and state machine work: [docs/how-it-works.md](
 | Motion sensor (optional) | Adafruit MPU-6050 (STEMMA QT) on I2C bus 6: pins 15 (SDA), 16 (SCL), 17 (3.3 V), 20 (GND), stuck down firmly at any angle |
 | Buzzer (optional) | Arduino Modulino Buzzer, chained off the motion sensor's second STEMMA QT socket (bus 6, address 0x1E): beeps for ready, recording, sensors ready and problems |
 
-The bus is 500 kbps high-speed CAN with 11-bit IDs (ISO 15765-4). The optional parts need `sudo ~/carpi/pi-setup/install.sh` and a reboot ([pi-setup](pi-setup/README.md)).
+The bus is 500 kbps high-speed CAN with 11-bit IDs (ISO 15765-4). The optional parts need `sudo ~/carpi/pi-setup/install.sh` and a reboot ([pi-setup](pi-setup/README.md)). Wiring map and build steps: [docs/hardware.md](docs/hardware.md).
 
 ## Setup
 
@@ -130,7 +136,7 @@ Full report: [docs/baseline-2026-09-25.md](docs/baseline-2026-09-25.md)
 | `carpi_app/`, `deploy/` | The analyzer app, and publishing it to Render: `publish.py`, the safety check `check_drives.py`, and `data-repo/` (the master copy of `carpi-data`'s README and publish workflow) |
 | `analysis/`, `web/`, `data/` | The public drive viewer: analysis, page, and the published drives |
 | `tests/` | Logger, presets, Bluetooth protocol, uploads, analysis and UDS tests (`python -m pytest tests -q`; run on every push) |
-| `docs/` | How it works, data format, phone page, uploads, the baseline report |
+| `docs/` | How it works, building and wiring it, data format, phone page, uploads, the baseline report |
 | `CarPi_HANDOFF.md` | Current state and backlog, for picking the project up in a new session |
 
 ## Roadmap

@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="770" viewBox="0 0 1040 770" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How CarPi fits together</title>
+<desc id="d">In the car, CarPi (a Raspberry Pi 4 with a CAN HAT) asks the engine computer for about 25 values 8 times a second through the OBD-II port, alongside a GPS, a motion sensor, a clock chip and a buzzer. A phone web app talks to it over Bluetooth LE. Finished drives are pushed to a private GitHub repo; a GitHub Action checks them and publishes the public CarPi Analyzer on Render and a drive viewer on GitHub Pages. The route map there is password-protected and each login sends a push alert.</desc>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#64748B"/></marker></defs>
+<rect x="0.5" y="0.5" width="1039" height="769" rx="18" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>
+<text x="40" y="56" font-size="28" fill="#0F172A" font-weight="700">How CarPi fits together</text>
+<text x="40" y="84" font-size="15" fill="#475569">From the car's engine computer to a public web app: Python on a Raspberry Pi, a phone app over Bluetooth, and GitHub Actions.</text>
+<rect x="20" y="108" width="220" height="532" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="40" y="136" font-size="12" fill="#64748B" font-weight="700" letter-spacing="1.1">THE CAR</text>
+<text x="40" y="155" font-size="11.5" fill="#64748B">2017 Audi A3 · EA888 Gen 3</text>
+<rect x="40" y="174" width="180" height="58" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="130.0" y="196" font-size="13.5" fill="#0F172A" font-weight="700" text-anchor="middle">Engine ECU</text>
+<text x="130.0" y="214" font-size="11.5" fill="#64748B" text-anchor="middle">the engine's computer</text>
+<path d="M130 232 V258" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="40" y="262" width="180" height="74" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="130.0" y="284" font-size="13.5" fill="#0F172A" font-weight="700" text-anchor="middle">J533 gateway</text>
+<text x="130.0" y="302" font-size="11.5" fill="#64748B" text-anchor="middle">keeps engine traffic</text>
+<text x="130.0" y="318" font-size="11.5" fill="#64748B" text-anchor="middle">off the OBD-II port</text>
+<path d="M130 336 V362" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="40" y="366" width="180" height="58" rx="10" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.2"/>
+<text x="130.0" y="388" font-size="13.5" fill="#0F172A" font-weight="700" text-anchor="middle">OBD-II port</text>
+<text x="130.0" y="406" font-size="11.5" fill="#64748B" text-anchor="middle">500 kbps CAN</text>
+<rect x="40" y="448" width="180" height="172" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="54" y="471" font-size="13" fill="#0F172A" font-weight="700">Asks, doesn't listen</text>
+<text x="54" y="492" font-size="11.5" fill="#334155">Listening on the port heard</text>
+<text x="54" y="510" font-size="11.5" fill="#334155">only the gateway's keep-</text>
+<text x="54" y="528" font-size="11.5" fill="#334155">alive. So CarPi asks for</text>
+<text x="54" y="546" font-size="11.5" fill="#334155">each value: Mode 01 live</text>
+<text x="54" y="564" font-size="11.5" fill="#334155">data, 03/07 trouble codes,</text>
+<text x="54" y="582" font-size="11.5" fill="#334155">06 misfire counts.</text>
+<rect x="264" y="108" width="360" height="532" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="284" y="136" font-size="12" fill="#64748B" font-weight="700" letter-spacing="1.1">CARPI · IN THE CAR</text>
+<text x="284" y="155" font-size="11.5" fill="#64748B">Raspberry Pi 4 · Raspberry Pi OS · systemd services</text>
+<rect x="284" y="174" width="320" height="44" rx="10" fill="#1E3A8A" stroke="#172554" stroke-width="1.2"/>
+<text x="298" y="201" font-size="12" fill="#FFFFFF"><tspan font-weight="700" font-size="13.5">CAN HAT</tspan>  MCP2515 over SPI → SocketCAN</text>
+<path d="M220 395 C 252 395 250 196 280 196" fill="none" stroke="#1D4ED8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M444 218 V232" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="284" y="236" width="320" height="104" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="298" y="258" font-size="13.5" fill="#0F172A" font-weight="700">carpi-logger</text>
+<text x="298" y="277" font-size="12" fill="#334155">Asks the ECU for ~25 values, ~8 times a second</text>
+<text x="298" y="294" font-size="12" fill="#334155">ISO-TP for multi-frame replies; codes, misfires</text>
+<text x="298" y="311" font-size="12" fill="#334155">Starts with the engine; one CSV per drive</text>
+<text x="298" y="328" font-size="12" fill="#334155">Adds GPS, g-forces and true time when fitted</text>
+<rect x="284" y="364" width="74" height="46" rx="9" fill="#FFEDD5" stroke="#C2410C" stroke-width="1.2"/>
+<text x="321" y="383" font-size="12" fill="#C2410C" font-weight="700" text-anchor="middle">GPS</text>
+<text x="321" y="399" font-size="10.5" fill="#334155" text-anchor="middle">10 Hz · USB</text>
+<path d="M321 364 V344" fill="none" stroke="#C2410C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="366" y="364" width="74" height="46" rx="9" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.2"/>
+<text x="403" y="383" font-size="12" fill="#0F766E" font-weight="700" text-anchor="middle">Motion</text>
+<text x="403" y="399" font-size="10.5" fill="#334155" text-anchor="middle">100 Hz · I2C</text>
+<path d="M403 364 V344" fill="none" stroke="#0F766E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="448" y="364" width="74" height="46" rx="9" fill="#EDE9FE" stroke="#6D28D9" stroke-width="1.2"/>
+<text x="485" y="383" font-size="12" fill="#6D28D9" font-weight="700" text-anchor="middle">Clock chip</text>
+<text x="485" y="399" font-size="10.5" fill="#334155" text-anchor="middle">I2C</text>
+<path d="M485 364 V344" fill="none" stroke="#6D28D9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="530" y="364" width="74" height="46" rx="9" fill="#FCE7F3" stroke="#BE185D" stroke-width="1.2"/>
+<text x="567" y="383" font-size="12" fill="#BE185D" font-weight="700" text-anchor="middle">Buzzer</text>
+<text x="567" y="399" font-size="10.5" fill="#334155" text-anchor="middle">I2C</text>
+<path d="M567 434 V414" fill="none" stroke="#BE185D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="284" y="434" width="320" height="52" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="298" y="456" font-size="13.5" fill="#0F172A" font-weight="700">carpi-ble</text>
+<text x="384" y="456" font-size="12" fill="#334155">Bluetooth LE server (BlueZ, D-Bus)</text>
+<text x="298" y="476" font-size="11.5" fill="#64748B">phone app, live values, settings, the beeps</text>
+<rect x="284" y="496" width="320" height="52" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="298" y="518" font-size="13.5" fill="#0F172A" font-weight="700">carpi-sync</text>
+<text x="392" y="518" font-size="12" fill="#334155">git push of finished drives</text>
+<text x="298" y="538" font-size="11.5" fill="#64748B">over home Wi-Fi or the phone's hotspot</text>
+<rect x="284" y="560" width="320" height="64" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="298" y="581" font-size="13" fill="#0F172A" font-weight="700">Built for a car</text>
+<text x="298" y="599" font-size="11.5" fill="#334155">Power dies at ignition-off: fsync every 5 s, atomic</text>
+<text x="298" y="615" font-size="11.5" fill="#334155">writes; never transmits while the car is asleep.</text>
+<rect x="648" y="108" width="372" height="156" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="668" y="136" font-size="12" fill="#64748B" font-weight="700" letter-spacing="1.1">PHONE</text>
+<text x="668" y="162" font-size="14" fill="#0F172A" font-weight="700">Web Bluetooth app</text>
+<text x="668" y="184" font-size="12" fill="#334155">Installable page on GitHub Pages, works offline:</text>
+<text x="668" y="202" font-size="12" fill="#334155">choose what to log, live gauges and a g-meter,</text>
+<text x="668" y="220" font-size="12" fill="#334155">drive analysis, Wi-Fi, clock, a clean shutdown.</text>
+<text x="668" y="244" font-size="11.5" fill="#64748B">Also: a push alert for every route-map login.</text>
+<path d="M604 452 C 632 452 620 214 644 214" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#arr)" marker-end="url(#arr)"/>
+<rect x="648" y="282" width="372" height="358" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="668" y="310" font-size="12" fill="#64748B" font-weight="700" letter-spacing="1.1">ONLINE</text>
+<path d="M604 520 C 634 520 622 348 664 348" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="668" y="322" width="332" height="52" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="682" y="344" font-size="13.5" fill="#0F172A" font-weight="700">carpi-data</text>
+<text x="774" y="344" font-size="12" fill="#334155">private GitHub repo</text>
+<text x="682" y="364" font-size="11.5" fill="#64748B">backup of every drive and GPS track</text>
+<path d="M834 374 V392" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="668" y="394" width="332" height="74" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="682" y="416" font-size="13.5" fill="#0F172A" font-weight="700">GitHub Action</text>
+<text x="682" y="435" font-size="12" fill="#334155">safety check: drive files only, no positions</text>
+<text x="682" y="452" font-size="12" fill="#334155">builds the analyzer; GPS trimmed, AES-GCM</text>
+<path d="M834 468 V486" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="668" y="488" width="332" height="40" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="682" y="510" font-size="13.5" fill="#0F172A" font-weight="700">carpi-live</text>
+<text x="774" y="510" font-size="12" fill="#334155">public repo</text>
+<path d="M751 528 V544" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M917 528 V544" fill="none" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="668" y="546" width="162" height="82" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="682" y="568" font-size="13.5" fill="#0F172A" font-weight="700">CarPi Analyzer</text>
+<text x="682" y="587" font-size="12" fill="#334155">Dash on Render;</text>
+<text x="682" y="604" font-size="12" fill="#334155">password route map,</text>
+<text x="682" y="621" font-size="12" fill="#334155">ntfy alert per login</text>
+<rect x="838" y="546" width="162" height="82" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="852" y="568" font-size="13.5" fill="#0F172A" font-weight="700">Drive viewer</text>
+<text x="852" y="587" font-size="12" fill="#334155">GitHub Pages,</text>
+<text x="852" y="604" font-size="12" fill="#334155">rebuilt daily</text>
+<rect x="20" y="660" width="1000" height="90" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<text x="40" y="688" font-size="12" fill="#64748B" font-weight="700" letter-spacing="1.1">BUILT WITH</text>
+<text x="40" y="712" font-size="12.5" fill="#334155">Python · python-can + SocketCAN · ISO-TP · BlueZ over D-Bus · Web Bluetooth · systemd · I2C, SPI, USB serial</text>
+<text x="40" y="733" font-size="12.5" fill="#334155">pandas · Dash + Plotly · GitHub Actions · Render · AES-256-GCM · 760+ automated tests</text>
+</svg>
