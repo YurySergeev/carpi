@@ -179,7 +179,8 @@ function renderAnDrive() {
     if (a && a.state === "ready") line += ` · ${length(a)}`;
     sub = !a || a.state === "loading" ? "Reading the drive on the Pi…" : a.state === "error" ? a.error || ""
       : [e && e.tag ? `tag ${e.tag}` : null, e && e.private ? "private" : null,
-        e && !e.complete ? "incomplete (power cut)" : null].filter(Boolean).join(" · ");
+        e && !e.complete ? "incomplete (power cut)" : null, powerText(e),
+        e && num(e.ready_s) ? `logger ready ${Math.round(e.ready_s)} s after boot` : null].filter(Boolean).join(" · ");
   }
   $("#an-drive-line").textContent = line;
   $("#an-drive-sub").textContent = sub;
@@ -188,13 +189,26 @@ function renderAnDrive() {
   $("#an-back-live").hidden = an.drive === "live";
   anHTML($("#an-drives"), an.list.map((d) => {
     const badges = (d.id === an.current ? ' <span class="badge active">recording</span>' : "")
-      + (d.private ? ' <span class="badge">private</span>' : "") + (d.complete ? "" : ' <span class="badge">incomplete</span>');
+      + (d.private ? ' <span class="badge">private</span>' : "") + (d.complete ? "" : ' <span class="badge">incomplete</span>')
+      + (num(d.power) && d.power ? ` <span class="badge warn">${esc(powerFlags(d.power)[0])}</span>` : "");
     const meta = [num(d.duration_s) ? fmtDuration(d.duration_s) : null, num(d.rows) ? `${d.rows.toLocaleString()} rows` : null,
       d.tag, d.preset].filter(Boolean).map(esc).join(" · ");
     return `<li><button type="button" data-id="${esc(d.id)}" class="${d.id === an.drive ? "on" : ""}">
       ${esc(d.day)} ${esc(d.time)}${badges}<br><span class="meta">${meta}</span></button></li>`;
   }).join("") || `<li class="sub">No saved drives on the Pi yet.</li>`);
   $("#an-older").hidden = !an.more;
+}
+
+// The Pi's power record for a saved drive (carpi_drives.py): flag bits, when under-voltage first
+// showed, and when the logger was ready. Drives from before the record have power: null.
+const AN_POWER = [[1, "under-voltage"], [2, "clock capped"], [4, "throttled"], [8, "temperature limit"]];
+const powerFlags = (bits) => AN_POWER.filter(([bit]) => bits & bit).map(([, label]) => label);
+
+function powerText(e) {
+  if (!e || !num(e.power)) return null;
+  if (!e.power) return "power OK";
+  return powerFlags(e.power).map((label) =>
+    label === "under-voltage" && num(e.uv_s) ? `under-voltage from ${fmtDuration(e.uv_s)}` : label).join(", ");
 }
 
 function renderAnSummary() {
@@ -384,7 +398,8 @@ const AN_DEMO_SAVED = Array.from({ length: 20 }, (_, i) => {
   const dur = 600 + ((i * 397) % 2400);
   return { id: `${day}/drive-${hhmm}02`, day, time: `${hhmm.slice(0, 2)}:${hhmm.slice(2)}`, duration_s: dur,
     rows: Math.round(dur * 7.7), tag: ["post-pcv", "post-pcv", "baseline"][i % 3], preset: "Full (default)",
-    complete: i !== 3, private: i === 5 };
+    complete: i !== 3, private: i === 5,
+    power: i >= 12 ? null : i === 1 ? 1 : 0, uv_s: i === 1 ? 42 : null, ready_s: i >= 12 ? null : 11.4 + (i % 3) * 0.4 };
 });
 
 function anDemoAnalysis(id, dur, rows, live) {

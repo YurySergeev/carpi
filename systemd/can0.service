@@ -1,9 +1,13 @@
 [Unit]
 Description=CAN0 interface
-After=network.target
+# Needs only the CAN HAT's interface, not the network: waiting for network.target held the logger
+# back about 8 s at every boot, and every second of boot is missed at the start of a drive.
 
 [Service]
 Type=oneshot
+# The mcp2515 driver creates can0 early in boot. Give it up to 10 s; without the HAT (at home)
+# this fails, as it always has, and the logger waits.
+ExecStartPre=/usr/bin/udevadm wait --timeout=10 /sys/class/net/can0
 ExecStart=/sbin/ip link set can0 up type can bitrate 500000 restart-ms 100
 RemainAfterExit=yes
 

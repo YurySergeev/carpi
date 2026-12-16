@@ -100,7 +100,7 @@ Every drive is backed up to `carpi-data` within a few minutes of the Pi next hav
   dtoverlay=mcp2515-can0,oscillator=12000000,interrupt=25,spimaxfrequency=2000000
   ```
 - **Services:** all three are in `systemd/` in the repo and installed to `/etc/systemd/system/`.
-  - `can0.service` (oneshot) runs `ip link set can0 up type can bitrate 500000 restart-ms 100`.
+  - `can0.service` (oneshot) runs `ip link set can0 up type can bitrate 500000 restart-ms 100`. It waits for the CAN HAT's interface, not the network (`pi-setup/boot.sh`, Dec 2026).
   - `carpi-logger.service` runs as `User=carpi` with `WorkingDirectory=/home/carpi/carpi`, `After`/`Requires` `can0.service`, and `Restart=always`. `RuntimeDirectory=carpi` creates `/run/carpi` for `status.json` and `live.json`.
   - `carpi-ble.service` runs `carpi_ble.py` (Bluetooth LE for the phone page) with `CAP_NET_ADMIN` and `CAP_SYS_TIME`, after `rfkill unblock bluetooth`.
   - `carpi-clock-save.timer` (from `pi-setup/`) touches `/var/lib/systemd/timesync/clock` every minute, so a power cut restarts the clock from that minute.
@@ -108,7 +108,8 @@ Every drive is backed up to `carpi-data` within a few minutes of the Pi next hav
 - **Settings permissions:** `/etc/polkit-1/rules.d/50-carpi.rules` (from `pi-setup/install.sh`) lets user `carpi` manage Wi-Fi, shut down/restart and set the time zone without a password, nothing else. Without it the Settings tab shows the install command.
 - **Bluetooth:** `ControllerMode = le` in `/etc/bluetooth/main.conf` (LE only; with classic on, Android pairing breaks). Phones pair once through `sudo python3 ~/carpi/carpi_ble.py --pair`. Details: `docs/phone-config.md`.
 - **Packages:** `can-utils`, `python3-can`; for Bluetooth `python3-dbus`, `python3-gi`. For running `analyze_drives.py` on the Pi: `python3-pandas`, `python3-matplotlib`.
-- **Updating the Pi:** in an SSH session, `cd ~/carpi && git pull && sudo systemctl restart carpi-logger carpi-ble`. If anything under `systemd/` changed, copy those files to `/etc/systemd/system/` and run `sudo systemctl daemon-reload` first.
+- **Updating the Pi:** in an SSH session, `cd ~/carpi && git pull && sudo systemctl restart carpi-logger carpi-ble`. If anything under `pi-setup/` or `systemd/` changed, run `sudo ~/carpi/pi-setup/install.sh` (it installs `carpi-ble` and `can0`; copy any other changed unit to `/etc/systemd/system/` and run `sudo systemctl daemon-reload`).
+- **Boot speed and OS updates (Dec 2026, `pi-setup/boot.sh`):** cloud-init, the network wait, the bootloader check and the apt/man-db/fstrim/e2scrub timers are off, swap is RAM-only, and `config.txt` has the headless block. OS updates are by hand at home (`pi-setup/README.md`, "Maintenance at home"). Each drive's `.json` has a `pi` block (logger ready time, power flags, CPU temperature).
 - **Wi-Fi (NetworkManager):** Yury's home Wi-Fi at priority 10, then the phone hotspot at priority 5 with `connection.autoconnect-retries 0`, so the Pi keeps retrying the hotspot in the car. The real network names stay out of git: the Settings tab on the phone page shows them, and manages them.
 - **SSH:** password login, enabled. Key login from the PC is set up (Dec 15); user `carpi` has passwordless `sudo`.
 - **Layout of `~/carpi` on the Pi:** a git checkout of the repo. It also holds git-ignored files: `tag.txt`, `logs/`, `probes/`, `candump/`, and the phone's preset state (`active_preset.json`, `presets/`, `supported.json`) and upload switches (`upload.json`). Once uploads are set up, `logs/` is itself a git checkout of `carpi-data`. A leftover `carpi-logger.service` from September may still sit in `~/carpi` itself; the real one is `systemd/carpi-logger.service`, so it can be deleted. Full list of runtime files: `docs/how-it-works.md`.

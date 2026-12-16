@@ -21,6 +21,7 @@ from pathlib import Path
 import carpi_presets
 import carpi_stats
 import carpi_sync
+import carpi_system
 
 LOGS = Path("~/carpi/logs").expanduser()
 STATUS_FILE = Path("/run/carpi/status.json")
@@ -82,7 +83,23 @@ def _entry(logs, drive_id):
     return {"id": drive_id, "day": day, "time": f"{hhmmss[:2]}:{hhmmss[2:4]}",
             "duration_s": meta.get("duration_s"), "rows": meta.get("rows"), "tag": meta.get("tag") or None,
             "preset": preset.get("name") if isinstance(preset, dict) else None,
-            "complete": meta.get("complete") is not False, "private": meta.get("publish") is False}
+            "complete": meta.get("complete") is not False, "private": meta.get("publish") is False,
+            **_power(meta.get("pi"))}
+
+
+# The Pi's power flags as bits for the phone, so a page of drives stays small: 1 under-voltage,
+# 2 clock capped, 4 throttled, 8 soft temperature limit (carpi_system.THROTTLE_BITS).
+POWER_BITS = {label: 1 << bit for bit, label in carpi_system.THROTTLE_BITS.items()}
+
+
+def _power(pi):
+    """The drive's "pi" record (carpi_logger.PiHealth) for the list: power = flag bits (0 = clean,
+    None = not recorded), uv_s = when under-voltage first showed, ready_s = logger ready after boot."""
+    pi = pi if isinstance(pi, dict) else {}
+    flags = pi.get("power_flags")
+    number = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return {"power": sum(POWER_BITS.get(f, 0) for f in set(flags)) if isinstance(flags, list) else None,
+            "uv_s": number(pi.get("under_voltage_first_s")), "ready_s": number(pi.get("logger_up_s"))}
 
 
 def _map_spec(x, y, z, filters, stat):

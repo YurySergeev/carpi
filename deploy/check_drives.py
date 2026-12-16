@@ -43,6 +43,20 @@ def _short_list(v):
     return isinstance(v, list) and len(v) <= 256 and all(_text(x, SHORT) and x is not None for x in v)
 
 
+# The Pi's power record ("pi", carpi_logger.PiHealth): numbers or null, and the firmware's flag
+# names (carpi_system.THROTTLE_BITS; a test keeps the two lists the same).
+PI_NUMBERS = {"logger_up_s", "drive_start_s", "under_voltage_first_s", "cpu_temp_max_c"}
+PI_FLAGS = {"under-voltage", "clock capped", "throttled", "soft temperature limit"}
+
+
+def _pi(v):
+    if not isinstance(v, dict) or not set(v) <= PI_NUMBERS | {"power_flags"}:
+        return False
+    flags = v.get("power_flags")
+    return (all(v.get(k) is None or _number(v[k]) for k in PI_NUMBERS)
+            and (flags is None or (isinstance(flags, list) and set(flags) <= PI_FLAGS)))
+
+
 META = {                       # key -> check; anything else in a drive's .json fails
     "start": _text, "end": _text, "start_corrected": _text, "tag": _text, "follows": _text,
     "request_id": lambda v: _text(v, SHORT), "ended_by": lambda v: _text(v, SHORT),
@@ -53,6 +67,7 @@ META = {                       # key -> check; anything else in a drive's .json 
     "preset": lambda v: isinstance(v, dict) and set(v) <= {"id", "name"} and all(_text(x) for x in v.values()),
     "weights": lambda v: isinstance(v, dict) and len(v) <= 256
                and all(_text(k, SHORT) and _number(w) for k, w in v.items()),
+    "pi": _pi,
 }
 
 

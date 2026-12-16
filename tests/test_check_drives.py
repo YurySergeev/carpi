@@ -69,6 +69,35 @@ def test_new_metadata_keys_pass(tree):
     assert cd.problems(tree) == []
 
 
+PI = {"logger_up_s": 11.8, "drive_start_s": 34.0, "power_flags": ["under-voltage", "throttled"],
+      "under_voltage_first_s": 12.5, "cpu_temp_max_c": 61.2}
+
+
+def test_the_pis_power_record_passes(tree):
+    _meta(tree, pi=PI)
+    assert cd.problems(tree) == []
+    _meta(tree, pi=dict.fromkeys(PI))                         # nothing could be read: all null
+    assert cd.problems(tree) == []
+
+
+@pytest.mark.parametrize("pi", [
+    "ok", dict(PI, html="<b>"), dict(PI, logger_up_s="11.8"), dict(PI, cpu_temp_max_c=float("inf")),
+    dict(PI, power_flags=["<script>"]), dict(PI, power_flags="under-voltage"),
+])
+def test_a_bad_power_record_fails(tree, pi):
+    path = tree / "2026-09-26" / "drive-231349.json"
+    meta = json.loads(path.read_text())
+    meta["pi"] = pi
+    path.write_text(json.dumps(meta, allow_nan=True))
+    _only_problem(tree, "'pi'")
+
+
+def test_power_flag_names_match_the_pi(tree):
+    sys.path.insert(0, str(ROOT))
+    import carpi_system
+    assert cd.PI_FLAGS == set(carpi_system.THROTTLE_BITS.values())
+
+
 @pytest.mark.parametrize("name", ["evil.html", "2026-09-26/notes.txt", "2026-09-26/drive-231349.csv.tmp",
                                   ".github/workflows/other.yml", "data/drive-231349.csv"])
 def test_unexpected_paths_fail(tree, name):

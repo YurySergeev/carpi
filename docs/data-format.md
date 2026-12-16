@@ -60,6 +60,16 @@ Written once if the clock becomes trustworthy mid-drive (the phone set it, or NT
 
 Written at a clean end: `end`, and `ended_by`. `ended_by` is `engine_off` (normal), `preset_change` (a new file follows), or `stopped` (the service was stopped).
 
+Refreshed every 30 s (drives from Dec 2026 on): `pi`, the Pi's own health over the drive. Each field is `null` when it couldn't be read.
+
+- `logger_up_s`: how long after the kernel started the logger was ready (the boot time a drive's start can miss).
+- `drive_start_s`: how long after the kernel started this drive began recording.
+- `power_flags`: what the Pi's firmware has flagged since boot: `under-voltage`, `clock capped`, `throttled`, `soft temperature limit`. `[]` is clean. The flags stay set once raised, so a dip between readings still shows.
+- `under_voltage_first_s`: the drive's `elapsed_s` when under-voltage first showed; `0` if it was already flagged when the drive started.
+- `cpu_temp_max_c`: the highest CPU temperature read (every 5 s).
+
+The record is saved with the regular refresh, not the moment a flag appears: the supply sags as the ignition turns off, so an `under_voltage_first_s` in a drive's last seconds is that sag, not a problem while driving.
+
 ## Tags
 
 Put one word in `~/carpi/tag.txt` (for example `baseline`, `post-pcv`, `stage1`). Every drive after that carries it in its metadata, which is how before/after groups get compared.

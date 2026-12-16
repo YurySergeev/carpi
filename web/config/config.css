@@ -114,6 +114,7 @@ input:disabled { opacity: 0.5; }
 .badges { display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
 .badge { font-family: var(--mono); font-size: 0.7rem; padding: 0.15rem 0.45rem; border-radius: 6px; border: 1px solid var(--line); white-space: nowrap; }
 .badge.active { color: var(--accent); border-color: var(--accent); background: var(--accent-chip); }
+.badge.warn { color: var(--warn); border-color: var(--warn); }
 .preset .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; padding: 0 1rem 0.9rem; }
 
 .summary {

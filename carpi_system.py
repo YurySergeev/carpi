@@ -58,6 +58,38 @@ def throttle_flags(value):
     return {"now": now, "since_boot": past}
 
 
+# ---- readings shared by the phone's Pi card (Sampler) and the logger's per-drive record ----
+
+def _run_cmd(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=1.5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def read_throttled(root="/", run=None):
+    """The firmware's get_throttled bits: the sysfs file on kernels that have it, else
+    `vcgencmd get_throttled` (only on the real root); None if neither answers."""
+    root = Path(root)
+    raw = _read(root / "sys/devices/platform/soc/soc:firmware/get_throttled")
+    if raw is not None:
+        return _num(raw, base=16)
+    if root == Path("/") and shutil.which("vcgencmd"):
+        out = (run or _run_cmd)(["vcgencmd", "get_throttled"]) or ""     # "throttled=0x50000"
+        return _num(out.partition("=")[2].strip(), base=16)
+    return None
+
+
+def read_cpu_temp_c(root="/"):
+    return _round(_num(_read(Path(root) / "sys/class/thermal/thermal_zone0/temp"), 1000))
+
+
+def read_uptime_s(root="/"):
+    """Seconds since the kernel started."""
+    fields = (_read(Path(root) / "proc/uptime") or "").split()
+    return _round(_num(fields[0])) if fields else None
+
+
 def cpu_times(stat_text):
     """(busy, total) jiffies from the aggregate "cpu" line of /proc/stat, or None."""
     if not stat_text:
@@ -127,22 +159,11 @@ class Sampler:
     def _p(self, rel):
         return self.root / rel
 
-    @staticmethod
-    def _run(cmd):
-        try:
-            return subprocess.run(cmd, capture_output=True, text=True, timeout=1.5).stdout
-        except (OSError, subprocess.SubprocessError):
-            return None
+    _run = staticmethod(_run_cmd)
 
     # ---- system ----
     def _throttled(self):
-        raw = _read(self._p("sys/devices/platform/soc/soc:firmware/get_throttled"))
-        if raw is not None:
-            return _num(raw, base=16)
-        if shutil.which("vcgencmd") and self.root == Path("/"):
-            out = self.run(["vcgencmd", "get_throttled"]) or ""     # "throttled=0x50000"
-            return _num(out.partition("=")[2].strip(), base=16)
-        return None
+        return read_throttled(self.root, self.run)
 
     def _sample_system(self):
         cpu = cpu_times(_read(self._p("proc/stat")))
@@ -154,7 +175,7 @@ class Sampler:
             self._prev_cpu = cpu
         total_kb, avail_kb = meminfo(_read(self._p("proc/meminfo")))
         load = (_read(self._p("proc/loadavg")) or "").split()
-        uptime = (_read(self._p("proc/uptime")) or "").split()
+        uptime = read_uptime_s(self.root)
         freq = "sys/devices/system/cpu/cpu0/cpufreq/"
         disk_free = disk_total = None
         try:
@@ -163,7 +184,7 @@ class Sampler:
         except OSError:
             pass
         self.system = {
-            "cpu_temp_c": _round(_num(_read(self._p("sys/class/thermal/thermal_zone0/temp")), 1000)),
+            "cpu_temp_c": read_cpu_temp_c(self.root),
             "cpu_pct": _round(cpu_pct),
             "cpu_mhz": _round(_num(_read(self._p(freq + "scaling_cur_freq")), 1000), 0),
             "cpu_max_mhz": _round(_num(_read(self._p(freq + "cpuinfo_max_freq")), 1000), 0),
@@ -173,7 +194,7 @@ class Sampler:
             "mem_total_mb": _round(total_kb / 1024, 0) if total_kb else None,
             "disk_free_gb": _round(disk_free / 1e9, 2) if disk_free is not None else None,
             "disk_pct": _round(100.0 * (1 - disk_free / disk_total)) if disk_total else None,
-            "uptime_s": _round(_num(uptime[0]) if uptime else None, 0),
+            "uptime_s": _round(uptime, 0),
             "throttle": throttle_flags(self._throttled()),
         }
 

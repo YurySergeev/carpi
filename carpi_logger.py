@@ -53,6 +53,7 @@ import can
 
 import carpi_presets
 import carpi_sync
+import carpi_system
 
 FUNCTIONAL_ID = 0x7DF   # "any OBD ECU"
 ENGINE_TX = 0x7E0       # physical request ID for the engine ECU (also where flow control goes)
@@ -71,6 +72,9 @@ STATUS_EVERY = 15.0
 PRESET_CHECK_EVERY = 1.0
 STATUS_FILE_EVERY = 2.0
 LIVE_FILE_EVERY = 0.5   # latest values for the phone's Live tab (it asks twice a second)
+POWER_EVERY = 5.0       # seconds between readings of the Pi's power flags and CPU temperature
+UNDER_VOLTAGE_SINCE_BOOT = 1 << carpi_system.THROTTLE_PAST_SHIFT
+PI = carpi_system       # where PiHealth reads from (tests swap in a fake)
 NOT_VALUES = {"time", "elapsed_s", "clock_ok"}
 
 
@@ -180,6 +184,45 @@ class LiveFile(SnapshotFile):
 
     def ended(self):
         self.write({"state": "ended", "drive": None, "values": {}})
+
+
+class PiHealth:
+    """The Pi's own health over one drive, kept in the drive's .json as "pi": when the logger came
+    up and when the drive started (seconds after the kernel started), the power flags raised since
+    boot (they stay set, so a dip between readings still shows), when under-voltage first showed in
+    this drive, and the peak CPU temperature. It's saved with the regular .json refresh, never the
+    moment a flag appears: the supply sags as the ignition turns off, and that last-second dip
+    shouldn't flag every drive. A reading that fails leaves its field null; logging goes on."""
+
+    def __init__(self, up_s):
+        self.block = {"logger_up_s": _round1(up_s), "drive_start_s": _round1(self._try(PI.read_uptime_s)),
+                      "power_flags": None, "under_voltage_first_s": None, "cpu_temp_max_c": None}
+        self.last = None
+
+    @staticmethod
+    def _try(read):
+        try:
+            return read()
+        except Exception:       # never stop a drive over a health reading
+            return None
+
+    def sample(self, elapsed_s, now):
+        if self.last is not None and now - self.last < POWER_EVERY:
+            return
+        self.last = now
+        bits = self._try(PI.read_throttled)
+        if bits is not None:
+            self.block["power_flags"] = carpi_system.throttle_flags(bits)["since_boot"]
+            if bits & UNDER_VOLTAGE_SINCE_BOOT and self.block["under_voltage_first_s"] is None:
+                self.block["under_voltage_first_s"] = _round1(elapsed_s)
+        temp = self._try(PI.read_cpu_temp_c)
+        if temp is not None:
+            peak = self.block["cpu_temp_max_c"]
+            self.block["cpu_temp_max_c"] = temp if peak is None else max(peak, temp)
+
+
+def _round1(x):
+    return None if x is None else round(float(x), 1)
 
 
 class NegativeResponse(Exception):
@@ -386,9 +429,10 @@ def save_supported(args, supported):
             log(f"couldn't save {path}: {e}")
 
 
-def log_drive(engine, args, status, follows=None, live=None):
+def log_drive(engine, args, status, follows=None, live=None, up_s=None):
     """Log one drive (or one segment of it). Returns (how it ended, CSV name or None if nothing
-    was saved). Ends on engine silence or, with "preset_change", when the active preset changes."""
+    was saved). Ends on engine silence or, with "preset_change", when the active preset changes.
+    up_s: when the logger came up, in seconds after the kernel started (for the "pi" record)."""
     live = live or LiveFile(None)
     if hasattr(time, "tzset"):          # not on Windows
         time.tzset()                    # a time zone set from the phone applies from this drive on
@@ -425,6 +469,9 @@ def log_drive(engine, args, status, follows=None, live=None):
     upload_file = Path(args.upload_file).expanduser()
     if not carpi_sync.read_settings(upload_file)["publish"]:
         meta["publish"] = False          # publishing switched off on the phone: keep this drive private
+    pi = PiHealth(up_s)
+    pi.sample(0.0, time.monotonic())
+    meta["pi"] = pi.block                # the same dict: every write_meta saves its latest readings
     write_meta(meta_path, meta)
     name = f"{daydir.name}/{csv_path.name}"
     log(f"drive started -> {name} (tag '{meta['tag']}', preset '{preset['name']}', "
@@ -488,6 +535,7 @@ def log_drive(engine, args, status, follows=None, live=None):
                         meta["publish"] = False          # off at any moment = private, even if back on later
                         write_meta(meta_path, meta)
                         log("publishing switched off: this drive stays private")
+                pi.sample(now - t0, now)
                 if now - last_live >= LIVE_FILE_EVERY:
                     live.logging(name, latest, seen_at)
                     last_live = now
@@ -536,6 +584,7 @@ def run(args):
     live = LiveFile(args.live_file)
     tries_left = DETECT_TRIES
     was_quiet = True
+    up_s = PiHealth._try(PI.read_uptime_s)   # how long after the kernel started the logger came up
     drives = 0
     log(f"CarPi logger up on {args.channel}; waiting for the car")
     status.update(force=True, state="waiting", hz=args.hz)
@@ -559,10 +608,10 @@ def run(args):
             tries_left -= 1
             status.update(state="detecting")
             if engine.detect():
-                ended_by, follows = log_drive(engine, args, status, live=live)
+                ended_by, follows = log_drive(engine, args, status, live=live, up_s=up_s)
                 drives += 1
                 while ended_by == "preset_change":    # engine still running: no re-detect needed
-                    ended_by, follows = log_drive(engine, args, status, follows, live=live)
+                    ended_by, follows = log_drive(engine, args, status, follows, live=live, up_s=up_s)
                     drives += 1
                 status.update(force=True, state="detecting", drive=None, rows=None,
                               elapsed_s=None, rows_per_s=None)

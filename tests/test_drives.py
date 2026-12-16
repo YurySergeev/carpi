@@ -87,8 +87,33 @@ def test_list_entries_come_from_each_drives_json(tmp_path):
     a, b = r["drives"]
     assert r["current"] == "2026-10-06/drive-181502"
     assert b == {"id": "2026-10-06/drive-171502", "day": "2026-10-06", "time": "17:15", "duration_s": 2.5,
-                 "rows": 20, "tag": "post-pcv", "preset": "Full (default)", "complete": False, "private": True}
+                 "rows": 20, "tag": "post-pcv", "preset": "Full (default)", "complete": False, "private": True,
+                 "power": None, "uv_s": None, "ready_s": None}      # recorded before the power record
     assert a["tag"] is None and a["complete"] and not a["private"] and a["time"] == "18:15"
+
+
+@pytest.mark.parametrize("pi, power", [
+    ({"power_flags": [], "under_voltage_first_s": None, "logger_up_s": 11.8}, 0),
+    ({"power_flags": ["under-voltage"], "under_voltage_first_s": 12.5, "logger_up_s": 11.8}, 1),
+    ({"power_flags": ["under-voltage", "clock capped", "throttled", "soft temperature limit"],
+      "under_voltage_first_s": 0.0, "logger_up_s": 11.8}, 15),
+    ({"power_flags": None, "under_voltage_first_s": None, "logger_up_s": None}, None),    # couldn't be read
+    ({"power_flags": ["something new"], "logger_up_s": 11.8}, 0),                         # unknown flag ignored
+])
+def test_list_entries_carry_the_power_record(tmp_path, pi, power):
+    logs = tmp_path / "logs"
+    save(logs, "2026-12-16/drive-080000", meta={"rows": 20, "pi": pi})
+    [entry] = cd.list_drives(logs)["drives"]
+    assert entry["power"] == power
+    assert entry["uv_s"] == pi.get("under_voltage_first_s")
+    assert entry["ready_s"] == pi.get("logger_up_s")
+
+
+def test_a_garbled_power_record_is_ignored(tmp_path):
+    logs = tmp_path / "logs"
+    save(logs, "2026-12-16/drive-080000", meta={"pi": "broken"})
+    [entry] = cd.list_drives(logs)["drives"]
+    assert (entry["power"], entry["uv_s"], entry["ready_s"]) == (None, None, None)
 
 
 def logging_now(status, drive_id):
@@ -198,7 +223,10 @@ def test_replies_stay_under_4_kb(pi, monkeypatch):
     for i in range(30):
         save(logs, f"2026-10-{i % 28 + 1:02d}/drive-0{i % 9}1500", rows=3, meta={
             "tag": "a-long-tag-for-size", "rows": 123456, "duration_s": 12345.6,
-            "preset": {"name": "Pulls (boost & timing)"}})
+            "preset": {"name": "Pulls (boost & timing)"},
+            "pi": {"logger_up_s": 1234.5, "drive_start_s": 12345.6, "under_voltage_first_s": 12345.6,
+                   "power_flags": ["under-voltage", "clock capped", "throttled", "soft temperature limit"],
+                   "cpu_temp_max_c": 85.5}})
     longest = {"kind": "pull", "level": "info", "t0": 12345.6, "t1": 12399.9, "ongoing": False,
                "text": "6,500→6,800 rpm, peak 24.9 psi, min timing -12.5°, min λ 0.750 (shifts excluded)"}
     monkeypatch.setattr(carpi_stats.Drive, "events", lambda self: [dict(longest)] * 30)

@@ -305,6 +305,20 @@ def test_no_upload_settings_means_no_publish_key(rig):
     assert "publish" not in meta
 
 
+def test_each_drive_records_the_pis_power_health(rig, monkeypatch):
+    class Pi:                                   # a Pi that has seen under-voltage since boot
+        read_throttled = staticmethod(lambda: 0x10000)
+        read_cpu_temp_c = staticmethod(lambda: 47.2)
+        read_uptime_s = staticmethod(lambda: 31.4)
+    monkeypatch.setattr(cl, "PI", Pi)
+    rig.logger.start()
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 5)
+    _finish(rig)
+    [(_, rows, meta)] = _drives(rig)
+    assert meta["pi"] == {"logger_up_s": 31.4, "drive_start_s": 31.4, "power_flags": ["under-voltage"],
+                          "under_voltage_first_s": 0.0, "cpu_temp_max_c": 47.2}
+
+
 def test_meta_reaches_the_card_before_the_rename(tmp_path, monkeypatch):
     """A power cut right after a drive's first .json write left a 0-byte file (Nov 7): the
     rename reached the SD card before the data did. The temp file must be fsynced first."""
