@@ -50,7 +50,7 @@ EVERY_S, FIRST_S, STUCK_S = 120, 60, 600     # carpi-sync.timer; the service's T
 LOCK_STALE_S, STATUS_FRESH_S = 60, 10
 GITIGNORE = "*.tmp\n.git.broken-*/\n"
 AUTHOR = ["-c", "user.name=CarPi Pi", "-c", "user.email=carpi@carpi.local"]
-DRIVE_FILE = re.compile(r"(.*drive-[\d_-]+)\.(csv|json)")
+DRIVE_FILE = re.compile(r"((?!poi/).*drive-[\d_-]+)\.(csv|json)")   # poi/ (carpi_poi.py) isn't a drive
 # ssh/git errors that mean "no internet right now"; anything else is a real problem worth showing
 OFFLINE = re.compile(r"could not resolve|name resolution|network is unreachable|no route to host|"
                      r"timed out|connection refused|connection reset|connection closed", re.I)
@@ -242,7 +242,8 @@ def sync_once(logs, remote, env, current=None, check_online=reach):
     staged = git(logs, "diff", "--cached", "--name-only", env=env).stdout.split()
     uploaded = {m.group(1) for m in map(DRIVE_FILE.fullmatch, staged) if m}
     if staged:
-        git(logs, *AUTHOR, "commit", "-q", "-m", f"{len(uploaded)} drive(s) from the Pi", env=env)
+        message = f"{len(uploaded)} drive(s) from the Pi" if uploaded else "Points of interest from the Pi"
+        git(logs, *AUTHOR, "commit", "-q", "-m", message, env=env)
         push(logs, env)
     return {"state": "ok", "uploaded": len(uploaded), "waiting": len(pending(logs, env, current)), "error": None}
 

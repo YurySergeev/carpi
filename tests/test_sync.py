@@ -111,6 +111,21 @@ def test_tmp_files_are_never_uploaded(rig):
     assert not any(f.endswith(".tmp") for f in rig.remote_files())
 
 
+def test_points_of_interest_upload_but_dont_count_as_drives(rig):
+    rig.add_drive("2026-09-26", "drive-231349")
+    rig.setup()
+    poi = rig.logs / "poi" / "2026-09-26" / "drive-231349.json"
+    poi.parent.mkdir(parents=True)
+    poi.write_text('{"version": 1, "drive": "2026-09-26/drive-231349", "error": "x"}')
+    before = rig.commits()
+    result = rig.run()
+    assert result["uploaded"] == 0 and result["waiting"] == 0
+    assert "poi/2026-09-26/drive-231349.json" in rig.remote_files() and rig.commits() == before + 1
+    log = subprocess.run(["git", "--git-dir", str(rig.remote), "log", "-1", "--format=%s", "main"],
+                         capture_output=True, text=True, env=rig.env).stdout.strip()
+    assert log == "Points of interest from the Pi"
+
+
 def test_nothing_new_makes_no_commit(rig):
     rig.add_drive("2026-09-26", "drive-231349")
     rig.setup()

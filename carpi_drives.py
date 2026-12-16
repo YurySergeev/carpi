@@ -2,13 +2,16 @@
 """
 carpi_drives.py - the drives on the Pi, for the phone page's Analysis tab (protocol 6): the list
 of saved drives, the analysis of one of them (carpi_stats.py), and the drive being recorded,
-followed as it grows. carpi_control's backend for "drives", "analysis" and "analysis_map".
+followed as it grows; and each finished drive's points of interest (carpi_poi.py, protocol 7).
+carpi_control's backend for "drives", "analysis", "analysis_map" and "poi".
 
 One background thread does the work: every FOLLOW_EVERY_S it reads the new lines of the drive the
 logger is writing, loads a saved drive when the phone asks for one, builds the maps the phone
 asked for, and publishes the results. Requests only read what it published, so Bluetooth never
-waits on a big file. It runs at nice 10, below the logger and Bluetooth. Nothing is written to
-disk: ~/carpi/logs is the carpi-data checkout, and the upload safety check refuses extra files.
+waits on a big file. It runs at nice 10, below the logger and Bluetooth. It also writes the points
+of interest of finished drives (logs/poi/<drive>.json, the only thing it writes; the upload safety
+check allows them), newest first. The car's USB power dies at ignition-off, so a drive's points are
+usually worked out early in the next drive: while one is recorded, one other drive every 20 s.
 """
 import os
 import re
@@ -18,6 +21,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+import carpi_poi
 import carpi_presets
 import carpi_stats
 import carpi_sync
@@ -32,6 +36,8 @@ PAGE = 12                                  # drives per "drives" reply (worst ca
 EVENTS_SHOWN = 12                          # newest events per "analysis" reply (replies < 4 KB)
 MAX_MAPS = 12                              # map requests remembered (both held drives)
 FOLLOW_EVERY_S = 2.0
+POI_EVERY_S = 30.0                         # how often to look for drives without points of interest
+POI_RECORDING_EVERY_S = 20.0               # while a drive is recorded: one other drive this often
 CHUNK = 1 << 20
 NICE = 10
 
@@ -184,6 +190,9 @@ class Drives:
         self._published = {}               # drive id -> {"analysis", "maps", "grew_at"}
         self._live_id = None
         self._recording = False
+        self._poi_next = 0.0                   # monotonic time of the next look for pending drives
+        self._poi_want = None                  # a drive the phone asked about: worked out first
+        self._poi_settle_s = carpi_poi.SETTLE_S
 
     # ---- the worker ----
 
@@ -209,7 +218,7 @@ class Drives:
 
     def step(self):
         """Follow the live drive, load a wanted saved drive, publish both."""
-        for part in (self._follow, self._load_wanted, self._publish):
+        for part in (self._follow, self._load_wanted, self._publish, self._points):
             try:
                 part()
             except Exception as e:             # one bad file must never stop the worker
@@ -220,8 +229,9 @@ class Drives:
         drive_id = rel[:-4] if rel and rel.endswith(".csv") else None
         live = self._live
         if drive_key(drive_id) is None:
-            if live:
+            if live and not live.drive.done and not live.error:
                 live.finish()                                    # the logger stopped: it ended
+                self._poi_next = 0.0                             # its points of interest next
             return
         if live is None or live.id != drive_id:
             if live:
@@ -256,6 +266,26 @@ class Drives:
             self._published = out
             self._live_id = self._live.id if self._live else None
             self._recording = bool(self._live and not self._live.error and not self._live.drive.done)
+
+    def _points(self):
+        """Write one finished drive's points of interest: the one the phone asked about, else the
+        newest without an up-to-date file. Never the drive being recorded; while one is, at a slower
+        pace (POI_RECORDING_EVERY_S), so following it live stays smooth."""
+        now = time.monotonic()
+        if now < self._poi_next:
+            return
+        self._poi_next = now + POI_EVERY_S                     # a failure waits a round too
+        skip = self._live_id if self._recording else None
+        todo = carpi_poi.pending(self.logs, skip=skip, settle_s=self._poi_settle_s)
+        want = self._poi_want
+        self._poi_want = None
+        if want in todo:
+            todo.remove(want)
+            todo.insert(0, want)
+        if todo:
+            carpi_poi.write(self.logs, todo[0])
+            if len(todo) > 1:                                    # more to do
+                self._poi_next = now + POI_RECORDING_EVERY_S if self._recording else 0.0
 
     def _analysis(self, held, live):
         key = (held.version, live)
@@ -334,6 +364,24 @@ class Drives:
             self._wake.set()
             return {"id": drive_id, "state": "loading"}
         return found
+
+    def poi(self, drive="live"):
+        """A drive's points of interest for the phone (carpi_poi.compact). state: ready | pending
+        (being worked out: ask again) | recording (the drive isn't over) | none | error."""
+        drive_id = self._resolve(drive)
+        if drive_id is None:
+            return {"id": None, "state": "none"}
+        drive_path(self.logs, drive_id)                 # ValueError for anything but a saved drive
+        with self._lock:
+            if self._recording and self._live_id == drive_id:
+                return {"id": drive_id, "state": "recording"}
+        doc = carpi_poi.read(self.logs, drive_id)
+        if not carpi_poi.up_to_date(self.logs, drive_id):
+            self._poi_want, self._poi_next = drive_id, 0.0
+            self._wake.set()
+        if doc is None or doc.get("version") != carpi_poi.VERSION:
+            return {"id": drive_id, "state": "pending"}
+        return carpi_poi.compact(doc, drive_id)
 
     def _resolve(self, drive):
         if drive is None or drive == "live":

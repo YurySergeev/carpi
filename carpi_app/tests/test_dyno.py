@@ -128,3 +128,9 @@ def test_the_second_pull_looks_like_this_engine():
 def test_everyday_hard_acceleration_in_d_is_too_short_for_a_curve():
     """Sept 26: hard, but the gearbox upshifts around 3,000 rpm, so no gear spans 1,500 rpm."""
     assert dyno.pulls(_real("2026-09-26/drive-231349.csv")) == []
+
+
+def test_the_pis_gear_table_is_the_dynos():
+    """carpi_poi.py (standard library, on the Pi) names gears in its pull points with the same table."""
+    import carpi_poi
+    assert carpi_poi.GEARS == dyno.GEARS and carpi_poi.GEAR_TOL == dyno.GEAR_TOL

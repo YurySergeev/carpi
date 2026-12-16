@@ -172,3 +172,50 @@ def test_drive_summaries_carry_pulls(tmp_path, monkeypatch):
     for _ in range(2):
         info = next(iter(Store([tmp_path / "logs"]).drives.values()))
         assert [x["gear"] for x in info.pulls] == [2]
+
+
+def _poi_doc(drive, **trip):
+    pts = [
+        {"kind": "accel", "level": "info", "t0": 10.0, "t1": 21.3, "text": "0–60 mph in 11.3 s, full throttle",
+         "v": {"from_mph": 0, "to_mph": 60, "s": 11.3, "full_throttle": True}},
+        {"kind": "pull", "level": "info", "t0": 30.0, "t1": 34.0, "text": "Redline pull in 2nd",
+         "v": {"rpm_max": 6334, "redline": True}},
+        {"kind": "codes", "level": "crit", "t0": None, "t1": None, "text": "Check-engine light on: P0171 stored", "v": {}},
+    ]
+    return {"version": 1, "drive": drive, "trip": {"distance_km": 40.0, "fuel_l": 3.2, **trip}, "points": pts}
+
+
+def test_store_finds_each_drives_points_of_interest(tmp_path, monkeypatch):
+    monkeypatch.setattr("carpi_app.config.CACHE_DIR", tmp_path / ".cache")
+    rows = [HEADER] + [f"2026-10-01T12:00:{i:02d}.000,{i * 0.13:.2f},1,2000,40,99,30,10,0,1,1,20,30,50,90,30,2,14.2,98"
+                       for i in range(50)]
+    day = tmp_path / "logs" / "2026-10-01"
+    day.mkdir(parents=True)
+    (day / "drive-120000.csv").write_text("\n".join(rows) + "\n")
+    s = Store([tmp_path / "logs"])
+    did = next(iter(s.drives))
+    assert s.poi(did) is None and s.poi("missing") is None
+    poi = tmp_path / "logs" / "poi" / "2026-10-01"
+    poi.mkdir(parents=True)
+    (poi / "drive-120000.json").write_text(json.dumps(_poi_doc("2026-10-01/drive-120000")))
+    assert s.poi(did)["points"][0]["kind"] == "accel"
+    (poi / "drive-120000.json").write_text("{broken")
+    assert s.poi(did) is None
+
+
+def test_personal_bests_and_the_points_table():
+    from carpi_app.views.points import bests, table
+    rows = [("d1", "Sep 29", "baseline", _poi_doc("d1")),
+            ("d2", "Nov 02", "baseline", dict(_poi_doc("d2"), points=[
+                {"kind": "accel", "level": "info", "t0": 5.0, "t1": 27.3, "text": "0–60 mph in 22.3 s",
+                 "v": {"from_mph": 0, "to_mph": 60, "s": 22.3, "full_throttle": False}}])),
+            ("d3", "Nov 03", "baseline", {"version": 1, "drive": "d3", "error": "boom"})]
+    b = {r["what"]: r for r in bests(rows)}
+    assert b["0–60 mph"]["best"] == "11.3 s, full throttle" and b["0–60 mph"]["drive"] == "Sep 29"
+    assert b["Highest rpm (full throttle)"]["best"] == "6,334 rpm"
+    assert b["Fuel economy (estimate)"]["best"] == "29.4 mpg"
+    t = table(rows, None)
+    assert [r["kind"] for r in t] == ["Trouble codes", "Acceleration", "Full-throttle pull", "Acceleration"]
+    assert t[0]["sev"] == "crit" and t[0]["at"] == "drive" and t[1]["at"] == "0:10"
+    assert [r["kind"] for r in table(rows, ["pull"])] == ["Full-throttle pull"]
+    assert len({r["id"] for r in t}) == len(t)

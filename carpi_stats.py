@@ -120,6 +120,8 @@ class Drive:
         self._sum = Summary()
         self._detectors = [Detector(*spec) for spec in DETECTORS]
         self._grids = OrderedDict()        # (x, y, z, filters) -> Grid, newest last
+        self.speed_samples = (array("d"), array("d"))   # (elapsed_s, km/h) of real speed readings (carpi_poi)
+        self._isp = -1
 
     # ---- reading ----
 
@@ -153,6 +155,7 @@ class Drive:
                 if c != "time":
                     self.data.setdefault(c, array("d"))
             self._slots = [(i, c, self.data[c]) for i, c in enumerate(self.cols) if c != "time"]
+            self._isp = self.cols.index("speed_kph") if "speed_kph" in self.cols else -1
             return
         if len(cells) > len(self.cols):
             return                                     # garbled line
@@ -172,6 +175,12 @@ class Drive:
                     arr.append(v)
                     continue
             arr.append(last.get(name, NAN))            # blank or garbled: the last value (ffill)
+
+        if self._isp >= 0 and cells[self._isp]:
+            v = _num(cells[self._isp])
+            if v is not None:
+                self.speed_samples[0].append(self.data["elapsed_s"][-1])
+                self.speed_samples[1].append(v)
 
         def g(c):
             return last.get(c, NAN)

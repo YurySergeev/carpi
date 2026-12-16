@@ -43,3 +43,16 @@ def test_private_drives_are_left_out(logs, capsys):
     assert publish.build([], [], dirs=[logs]) == 1
     assert "drive-231349.csv" not in " ".join(bundle())
     assert "left out 1 private drive" in capsys.readouterr().out
+
+
+def test_points_of_interest_travel_with_their_drives(logs):
+    poi = logs / "poi" / "2026-09-26"
+    poi.mkdir(parents=True)
+    for name in ("drive-223818", "drive-231349"):
+        (poi / f"{name}.json").write_text(json.dumps({"version": 1, "drive": f"2026-09-26/{name}", "error": "x"}))
+    meta_path = logs / "2026-09-26" / "drive-231349.json"
+    meta_path.write_text(json.dumps(dict(json.loads(meta_path.read_text()), publish=False)))
+    assert publish.build([], [], dirs=[logs]) == 1
+    files = bundle()
+    assert "poi/2026-09-26/drive-223818.json" in files
+    assert not any("231349" in f for f in files)              # a private drive's points stay behind too

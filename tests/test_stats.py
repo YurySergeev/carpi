@@ -45,6 +45,15 @@ def test_blanks_and_garbled_values_take_the_last_value():
     assert col(d, "rpm") == [800, 800, 800, 900] and d.n == 4
 
 
+def test_real_speed_samples_are_kept_apart_from_the_filled_column():
+    """carpi_poi times acceleration runs from the readings themselves, not the forward-filled steps."""
+    d = drive([{"speed_kph": 0}, {"rpm": 800}, {"speed_kph": 12}, {"speed_kph": "x"}, {"speed_kph": 20}])
+    t, v = d.speed_samples
+    assert list(v) == [0, 12, 20] and list(t) == [0.0, 0.26, 0.52]
+    assert col(d, "speed_kph") == [0, 0, 12, 12, 20]
+    assert list(drive([{"rpm": 800}], cols=["time", "elapsed_s", "rpm"]).speed_samples[0]) == []
+
+
 def test_values_before_the_first_reading_are_nan():
     d = drive([{"rpm": 800}, {"rpm": 810, "coolant_c": 40}])
     assert math.isnan(d.data["coolant_c"][0]) and d.data["coolant_c"][1] == 40

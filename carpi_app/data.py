@@ -77,6 +77,17 @@ def start_time(df, times):
     return times.dropna().iloc[0], False
 
 
+def poi_file(csv_path):
+    """A drive's points-of-interest file (carpi_poi.py writes <logs>/poi/<drive>.json for
+    <logs>/<drive>.csv), looked for up to two folders up. None if there's none."""
+    p = Path(csv_path)
+    for anc in list(p.parents)[:3]:
+        candidate = anc / "poi" / p.relative_to(anc).with_suffix(".json")
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def fingerprint(path):
     p = Path(path)
     h = hashlib.md5()
@@ -102,6 +113,7 @@ class Store:
         self._frames = OrderedDict()
         self._lock = threading.RLock()       # the hosted copy serves several requests at once
         self._cache_file = config.CACHE_DIR / "index.json"
+        self._poi = {}                       # poi file -> (mtime, document)
         self.refresh()
 
     # ---- discovery + summaries
@@ -169,6 +181,25 @@ class Store:
             rows=len(f), max_rpm=float(np.nan_to_num(f["rpm"].max())) if "rpm" in f else 0.0,
             peak_boost_psi=round(float(np.nan_to_num(f["boost_psi"].max())), 1),
             mtime=st.st_mtime, size=st.st_size, health=health.drive_metrics(f, meta), pulls=dyno.pulls(f))
+
+    # ---- points of interest (carpi_poi.py)
+    def poi(self, drive_id):
+        """The drive's points-of-interest document, or None (no file, or an unreadable one)."""
+        info = self.drives.get(drive_id)
+        f = poi_file(info.path) if info else None
+        if f is None:
+            return None
+        try:
+            mtime = f.stat().st_mtime
+            hit = self._poi.get(f)
+            if hit and hit[0] == mtime:
+                return hit[1]
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        doc = doc if isinstance(doc, dict) else None
+        self._poi[f] = (mtime, doc)
+        return doc
 
     # ---- frames
     def frame(self, drive_id):

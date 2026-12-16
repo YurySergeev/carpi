@@ -1,6 +1,7 @@
 // The Analysis tab (protocol 6). The Pi analyzes a drive (carpi_stats.py, run by carpi_drives.py in
 // the Bluetooth service): the one being recorded, followed live, or a saved one. The page shows a
-// summary, an ECU-style map of any value over any two others, and events.
+// summary, an ECU-style map of any value over any two others, and events. Protocol 7 adds each
+// finished drive's points of interest (carpi_poi.py: written on the Pi right after the drive).
 // Loaded after config.js and uses its helpers: $, esc, store, num, app, chip, toast, connected,
 // fmtDuration, ago, showTemp, tempUnit, DemoLink.
 
@@ -59,6 +60,13 @@ const AN_EVENTS = {
   long_idle: "Idle longer than 3 min", // event
 };
 // Coloured both ways from 0 (blue below, red above); everything else low-to-high.
+const AN_POI_EVERY_MS = 3000;        // while the Pi works a drive's points out: ask again this often
+const AN_POI = {                     // carpi_poi.KINDS
+  warmup: "Warm-up", battery: "Battery at start", accel: "Acceleration", distance: "Distance run", pull: "Full-throttle pull",
+  hard_brake: "Hard braking", top_speed: "Top speed", peak_boost: "Peak boost", timing_dip: "Timing dip",
+  lean_boost: "Lean under boost", low_volts: "Low voltage", high_trim: "High fuel trim", long_idle: "Long idle",
+  codes: "Trouble codes", misfires: "Misfires", power: "Pi power",
+};
 const AN_DIVERGING = new Set(["trim_total", "stft_pct", "ltft_pct", "lambda_err", "o2s2_trim_pct", "lt_o2s2_trim_pct"]);
 
 const anSaved = store("carpi.anPreset");
@@ -66,6 +74,7 @@ const an = {
   drive: "live", entry: null,        // "live" or a saved drive id; its list entry
   info: null, infoAt: 0,             // the last "analysis" reply
   map: null, mapAt: 0, mapKey: "",   // the last "analysis_map" reply, and what it was for
+  poi: null, poiAt: 0,               // the last "poi" reply (protocol 7)
   preset: anSaved === "custom" || (anSaved && anSaved in AN_PRESETS) ? anSaved : "trim",
   custom: { ...AN_PRESETS.trim, label: "Custom", ...(store("carpi.anCustom") || {}) },
   picker: false, list: [], more: false, current: null,
@@ -73,6 +82,7 @@ const an = {
 };
 
 const anSupported = () => num(app.protocol) && app.protocol >= 6;
+const poiSupported = () => num(app.protocol) && app.protocol >= 7;
 const anSpec = () => (an.preset === "custom" ? an.custom : AN_PRESETS[an.preset]);
 const anCol = (c) => ({ label: AN_COLS[c] ? AN_COLS[c][0] : c, unit: AN_COLS[c] ? AN_COLS[c][1] : "" });
 
@@ -88,7 +98,12 @@ async function anTick() {
   const now = performance.now(), live = an.drive === "live";
   const due = (r, at) => !r || r.state === "loading" || (live && now - at >= AN_LIVE_EVERY_MS);
   let req = null;
+  // points of interest: once the drive is over; again while the Pi is still working them out
+  const poiDue = poiSupported() && an.info && an.info.state === "ready" && !an.info.recording
+    && (!an.poi || an.poi.id !== an.info.id || ((an.poi.state === "pending" || an.poi.state === "recording")
+      && now - an.poiAt >= AN_POI_EVERY_MS));
   if (due(an.info, an.infoAt)) req = ["analysis", { drive: an.drive }];
+  else if (poiDue) req = ["poi", { drive: an.info.id }];
   else if (an.info.state === "ready" && (an.mapKey !== anKey() || due(an.map, an.mapAt))) {
     const s = anSpec();
     req = ["analysis_map", { drive: an.drive, x: s.x, y: s.y, z: s.z, filters: s.filters, stat: s.stat }];
@@ -100,11 +115,13 @@ async function anTick() {
     const r = await app.link.request(...req);
     if (drive !== an.drive) return;                    // another drive was picked meanwhile
     if (req[0] === "analysis") { an.info = r.analysis; an.infoAt = performance.now(); }
+    else if (req[0] === "poi") { an.poi = r.poi; an.poiAt = performance.now(); }
     else if (key === anKey()) { an.map = r.map; an.mapAt = performance.now(); an.mapKey = key; }
   } catch (e) {
     if (drive !== an.drive) return;
     const err = { state: "error", error: e.message };
     if (req[0] === "analysis") { an.info = err; an.infoAt = performance.now(); }
+    else if (req[0] === "poi") { an.poi = { ...err, id: req[1].drive }; an.poiAt = performance.now(); }
     else { an.map = err; an.mapAt = performance.now(); an.mapKey = key; }
   } finally {
     an.busy = false;
@@ -115,7 +132,7 @@ async function anTick() {
 setInterval(anTick, AN_TICK_MS);
 
 function anSelect(drive, entry) {
-  Object.assign(an, { drive, entry, info: null, map: null, mapKey: "", cell: null, picker: false });
+  Object.assign(an, { drive, entry, info: null, map: null, mapKey: "", poi: null, cell: null, picker: false });
   renderAnalysis();
   anTick();
 }
@@ -155,8 +172,10 @@ function renderAnalysis() {
   $("#an-hint").hidden = !hint;
   const on = connected() && anSupported();
   for (const id of ["#an-drive-card", "#an-summary-card", "#an-map-card", "#an-events-card"]) $(id).classList.toggle("is-off", !on);
+  $("#an-poi-card").classList.toggle("is-off", !(on && poiSupported()));
   $("#an-change").disabled = !on;
   renderAnDrive();
+  renderAnPoi();
   renderAnSummary();
   renderAnMap();
   renderAnEvents();
@@ -354,6 +373,57 @@ function renderAnEvents() {
     : `<li class="sub">Nothing flagged${a.recording ? " so far" : ""}.</li>`);
 }
 
+// The drive's points of interest (carpi_poi.py): a trip line, then the points, warnings first.
+function poiTrip(t) {
+  const mph = app.units.speed === "mph";
+  const dist = (km) => (mph ? `${(km * 0.621371).toFixed(1)} mi` : `${km.toFixed(1)} km`);
+  const min = (s) => `${Math.round(s / 60)} min`;
+  const parts = [];
+  if (num(t.distance_km)) parts.push(dist(t.distance_km));
+  if (num(t.moving_s)) parts.push(`${min(t.moving_s)} moving${num(t.idle_s) ? `, ${min(t.idle_s)} idle` : ""}`);
+  if (num(t.stops)) parts.push(`${t.stops} stop${t.stops === 1 ? "" : "s"}`);
+  if (num(t.fuel_l) && t.fuel_l > 0.05 && num(t.distance_km) && t.distance_km > 1) {
+    parts.push(mph ? `~${Math.round((t.distance_km * 0.621371) / (t.fuel_l / 3.785))} mpg (estimate)`
+      : `~${(t.fuel_l / t.distance_km * 100).toFixed(1)} L/100 km (estimate)`);
+  }
+  if (num(t.hard_brakes) && t.hard_brakes) parts.push(`${t.hard_brakes} hard brake${t.hard_brakes === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+function poiText(p) {                       // the warm-up in this page's temperature unit
+  const v = p.v || {};
+  if (p.kind !== "warmup" || !num(v.minutes)) {             // "Hard braking 48→12 mph": the title says it
+    const title = AN_POI[p.kind] || "";
+    const lead = p.text.slice(0, title.length).toLowerCase() === title.toLowerCase() ? title.length : 0;
+    return lead ? p.text.slice(lead).replace(/^:?\s+/, "") : p.text;
+  }
+  const warm = `${Math.round(showTemp(80))} ${tempUnit()}`;
+  return v.reached ? `${v.minutes.toFixed(1)} min to ${warm} from ${Math.round(showTemp(v.start_c))} ${tempUnit()}, `
+    + `${(v.idle_min || 0).toFixed(1)} min of it idling`
+    : `didn't reach ${warm} in ${v.minutes.toFixed(1)} min`;
+}
+
+function renderAnPoi() {
+  const p = an.poi && an.info && an.poi.id === an.info.id ? an.poi : null;
+  const recording = an.info && an.info.state === "ready" && an.info.recording;
+  let note = "";
+  if (!poiSupported()) note = connected() && app.protocol !== null ? "Update CarPi on the Pi to see each drive's points of interest." : "";
+  else if (recording) note = "Worked out on the Pi after the drive (early in the next one if the power goes off first).";
+  else if (!p || p.state === "pending" || p.state === "recording") note = an.info && an.info.state === "ready" ? "Working them out on the Pi…" : "";
+  else if (p.state === "error") note = `Couldn't work them out: ${p.error || "unknown error"}`;
+  else if (p.state === "none") note = "No drive yet.";
+  const ready = p && p.state === "ready";
+  const worst = ready && p.points.some((x) => x.level === "crit") ? "crit" : ready && p.points.some((x) => x.level === "warn") ? "warn" : "";
+  chip($("#an-poi-chip"), worst, ready ? String(p.points_total) : "—");
+  $("#an-trip").textContent = ready ? poiTrip(p.trip || {}) : note;
+  const more = ready ? p.points_total - p.points.length : 0;
+  anHTML($("#an-poi"), !ready ? "" : p.points.length ? p.points.map((x) => `
+    <li class="${esc(x.level)}"><span class="t">${num(x.t0) ? fmtDuration(x.t0) : "drive"}</span>
+      <span><strong>${esc(AN_POI[x.kind] || x.kind)}</strong><br><span class="meta">${esc(poiText(x))}</span></span></li>`).join("")
+    + (more > 0 ? `<li class="sub">+${more} more on the Pi (logs/poi)</li>` : "")
+    : `<li class="sub">Nothing stood out on this drive.</li>`);
+}
+
 // ---- handlers ----
 
 $("#an-change").addEventListener("click", () => {
@@ -436,6 +506,23 @@ function anDemoAnalysis(id, dur, rows, live) {
   };
 }
 
+function anDemoPoi(id, dur) {
+  const pts = [
+    { kind: "codes", level: "warn", t0: null, t1: null, text: "Trouble codes: P2187 pending" },
+    { kind: "pull", level: "info", t0: 610, t1: 616.4, text: "Redline pull in 2nd: 2,600→6,200 rpm, 22→58 mph, 17.9 psi" },
+    { kind: "accel", level: "info", t0: 608.2, t1: 619.5, text: "0–60 mph in 11.3 s, full throttle" },
+    { kind: "warmup", level: "info", t0: 4, t1: 520, text: "Warm-up: 8.6 min to 80 °C, 2.1 min of it idling",
+      v: { reached: true, minutes: 8.6, idle_min: 2.1, fast_idle_s: 38, start_c: 12, end_c: 80, ambient_c: 9, km: 4.1 } },
+    { kind: "battery", level: "info", t0: 0, t1: 4, text: "Battery at start: 12.4 V, 10.6 V while cranking" },
+    { kind: "hard_brake", level: "info", t0: 1302, t1: 1304.6, text: "Hard braking 48→12 mph, 0.41 g" },
+    { kind: "top_speed", level: "info", t0: 1650, t1: 1650, text: "Top speed 72 mph" },
+  ].filter((p) => p.t0 === null || p.t1 < dur);
+  const km = (dur / 3600) * 42;
+  return { id, state: "ready", points_total: pts.length, points: pts,
+    trip: { duration_s: dur, moving_s: dur * 0.8, idle_s: dur * 0.18, distance_km: +km.toFixed(2), stops: 6,
+      fuel_l: +(km / 12.4).toFixed(3), hard_brakes: dur > 1305 ? 1 : 0, top_speed_kph: 116 } };
+}
+
 function anDemoMap(id, a) {
   const step = (c) => (AN_COLS[c] ? AN_COLS[c][2] : 1);
   const nx = 9, ny = 8, cells = [];
@@ -477,6 +564,14 @@ DemoLink.prototype.analysisRequest = function (cmd, args, fail) {
       if (loading(id)) return { ok: true, analysis: { id, live: false, recording: false, state: "loading" } };
       const s = saved(id);
       return { ok: true, analysis: id === liveId ? anDemoAnalysis(id, st.elapsed_s, st.rows, true) : anDemoAnalysis(id, s.duration_s, s.rows, false) };
+    }
+    case "poi": {
+      const id = pick(args.drive);
+      if (!id) return { ok: true, poi: { id: null, state: "none" } };
+      check(id);
+      if (id === liveId) return { ok: true, poi: { id, state: "recording" } };
+      if (loading(id)) return { ok: true, poi: { id, state: "pending" } };
+      return { ok: true, poi: anDemoPoi(id, saved(id).duration_s) };
     }
     case "analysis_map": {
       const id = pick(args.drive);

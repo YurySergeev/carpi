@@ -161,7 +161,8 @@ Uploads run at the lowest CPU and disk priority, so they never slow the logger d
 the same issue), and the analyzer keeps its last good build. The run's log says why. Most often the
 safety check (`deploy/check_drives.py`) found a file that isn't a drive. It allows only
 `YYYY-MM-DD/drive-HHMMSS.csv|json` and the older `drive-YYYY-MM-DD_HHMMSS.csv|json`, CSVs under
-20 MB with known columns and numbers, and `.json` files with known keys. Fix or delete the file on
+20 MB with known columns and numbers, `.json` files with known keys, and each drive's points of
+interest, `poi/<the drive's name>.json` (`carpi_poi.py`), in their exact shape. Fix or delete the file on
 GitHub; the commit reruns the Action. **Actions → Publish analyzer → Run workflow** reruns it by hand.
 
 **Replacing a key.** The Pi's: delete `~/.ssh/carpi_data` and `~/.ssh/carpi_data.pub` on the Pi, run

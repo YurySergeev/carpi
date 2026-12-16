@@ -266,3 +266,71 @@ def test_replies_stay_under_4_kb(pi, monkeypatch):
     for msg in asks:
         out = ctl.handle_line(json.dumps(dict(msg, rid=2)))
         assert json.loads(out)["ok"] and len(out) < 4096, (msg["cmd"], len(out))
+
+
+# ---------- points of interest (carpi_poi), written by the worker ----------
+
+@pytest.fixture
+def pi_now(pi):
+    drives, logs, status = pi
+    drives._poi_settle_s = 0                     # the files in these tests were just written
+    return drives, logs, status
+
+
+def poi_files(logs):
+    return sorted(p.relative_to(logs / "poi").as_posix() for p in (logs / "poi").rglob("*.json")) \
+        if (logs / "poi").exists() else []
+
+
+def test_finished_drives_get_points_of_interest_newest_first(pi_now):
+    drives, logs, _ = pi_now
+    save(logs, "2026-11-02/drive-080000")
+    save(logs, "2026-11-03/drive-071502")
+    drives.step()
+    assert poi_files(logs) == ["2026-11-03/drive-071502.json"]
+    drives.step()
+    assert poi_files(logs) == ["2026-11-02/drive-080000.json", "2026-11-03/drive-071502.json"]
+    drives.step()                                 # nothing left: the next look is 30 s away
+    assert drives._poi_next > time.monotonic() + 20
+
+
+def test_while_a_drive_is_recorded_only_other_drives_are_done_and_slowly(pi_now):
+    """Power dies at ignition-off, so the last drive's points are usually done early in the next one."""
+    drives, logs, status = pi_now
+    save(logs, "2026-11-01/drive-090000")
+    save(logs, "2026-11-02/drive-090000")
+    save(logs, "2026-11-03/drive-071502", rows=10)
+    logging_now(status, "2026-11-03/drive-071502")
+    drives.step()
+    assert poi_files(logs) == ["2026-11-02/drive-090000.json"]            # the previous drive first
+    drives.step()                                                          # the next one waits 20 s
+    assert poi_files(logs) == ["2026-11-02/drive-090000.json"]
+    assert drives._poi_next > time.monotonic() + 15
+    assert drives.poi("live") == {"id": "2026-11-03/drive-071502", "state": "recording"}
+    status.write_text(json.dumps({"state": "ended", "updated": time.time()}))
+    drives.step()                                 # the drive ended: its points come right away
+    assert "2026-11-03/drive-071502.json" in poi_files(logs)
+    assert drives.poi("live")["state"] == "ready"
+
+
+def test_the_phone_asks_for_a_drives_points(pi_now):
+    drives, logs, _ = pi_now
+    src = ROOT / "data" / "2026-11-02"
+    (logs / "2026-11-02").mkdir(parents=True)
+    for f in src.glob("drive-105203.*"):
+        shutil.copy(f, logs / "2026-11-02" / f.name)
+    save(logs, "2026-11-03/drive-071502")         # newer, so the worker would do it first ...
+    assert drives.poi("2026-11-02/drive-105203") == {"id": "2026-11-02/drive-105203", "state": "pending"}
+    drives.step()                                 # ... but the drive the phone asked for goes first
+    reply = drives.poi("2026-11-02/drive-105203")
+    assert reply["state"] == "ready" and reply["trip"]["distance_km"] > 40
+    assert any(p["kind"] == "pull" for p in reply["points"]) and reply["points_total"] >= len(reply["points"])
+    assert len(json.dumps({"poi": reply}, separators=(",", ":"), ensure_ascii=False).encode()) < 4096
+    with pytest.raises(ValueError, match="no such drive"):
+        drives.poi("2026-01-01/drive-000000")
+    assert cd.Drives(logs=logs, status_file=logs / "none.json").poi("live") == {"id": None, "state": "none"}
+
+
+def test_drive_names_match_carpi_poi():
+    import carpi_poi
+    assert carpi_poi.DRIVE_ID.pattern == cd.DRIVE_ID.pattern and carpi_poi.LEGACY_ID.pattern == cd.LEGACY_ID.pattern

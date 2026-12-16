@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """check_drives.py FOLDER: the safety check carpi-data's workflow runs before publishing.
 
-Exit 0 if every file in FOLDER is a plausible CarPi drive (or one of the repo's own three files),
+Exit 0 if every file in FOLDER is a plausible CarPi drive, a drive's points of interest
+(poi/<drive>.json, carpi_poi.py), or one of the repo's own three files,
 otherwise print each problem and exit 1, so nothing gets published and the last good analyzer
 stays up. The Pi's key can only write carpi-data; this check is what keeps anything that isn't a
 drive (a page, a script, a link to some other file) away from the public analyzer.
@@ -24,6 +25,7 @@ import carpi_presets  # noqa: E402
 REPO_FILES = {"README.md", ".gitignore", ".github/workflows/publish.yml"}
 DRIVE = re.compile(r"\d{4}-\d{2}-\d{2}/drive-\d{6}(-\d+)?\.(csv|json)")
 LEGACY = re.compile(r"drive-\d{4}-\d{2}-\d{2}_\d{6}\.(csv|json)")
+POI = re.compile(r"poi/(\d{4}-\d{2}-\d{2}/drive-\d{6}(?:-\d+)?|drive-\d{4}-\d{2}-\d{2}_\d{6})\.json")
 MAX_CSV, MAX_JSON = 20_000_000, 64_000
 COLUMNS = {"time", "elapsed_s", "clock_ok"} | {c for *_, cols in carpi_presets.CATALOG.values() for c in cols}
 TIME = re.compile(r"[0-9T:.+\- ]{1,32}")                 # 2026-09-25T22:38:18.173
@@ -90,6 +92,59 @@ def _car(v):
             and (v.get("mil") is None or isinstance(v["mil"], bool))
             and all(_count(v.get(k)) for k in CAR_COUNTS)
             and _monitors(v.get("ready")) and _monitors(v.get("this_drive")) and _misfires(v.get("misfires")))
+
+
+# A drive's points of interest (poi/<drive>.json, carpi_poi.py; tests keep the names the same)
+POI_KINDS = {"warmup", "battery", "accel", "distance", "pull", "hard_brake", "top_speed", "peak_boost",
+             "timing_dip", "lean_boost", "low_volts", "high_trim", "long_idle", "codes", "misfires", "power"}
+POI_LEVELS = {"info", "warn", "crit"}
+POI_TRIP = {"duration_s", "running_s", "moving_s", "idle_s", "efficiency_pct", "distance_km", "stops",
+            "avg_moving_kph", "top_speed_kph", "max_rpm", "full_throttle_s", "rapid_accels", "hard_brakes",
+            "fuel_l", "start_coolant_c", "ambient_c", "iat_rise_c"}
+
+
+def _poi_value(v):
+    """A point's value: a number, true/false, null, a short text, or a short list of those."""
+    one = lambda x: x is None or isinstance(x, bool) or _number(x) or (isinstance(x, str) and len(x) <= SHORT)
+    return one(v) or (isinstance(v, list) and len(v) <= 16 and all(one(x) for x in v))
+
+
+def _poi_point(p):
+    return (isinstance(p, dict) and set(p) == {"kind", "level", "t0", "t1", "text", "v"}
+            and p["kind"] in POI_KINDS and p["level"] in POI_LEVELS
+            and all(p[k] is None or _number(p[k]) for k in ("t0", "t1"))
+            and isinstance(p["text"], str) and len(p["text"]) <= LONG
+            and isinstance(p["v"], dict) and len(p["v"]) <= 24
+            and all(isinstance(k, str) and len(k) <= SHORT and _poi_value(x) for k, x in p["v"].items()))
+
+
+def check_poi(data, drive_id):
+    """The first problem in a drive's points-of-interest file, or None."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "not valid JSON"
+    if not isinstance(doc, dict):
+        return "not a JSON object"
+    keys = {"version", "drive", "error"} if "error" in doc else {"version", "drive", "trip", "points"}
+    if set(doc) != keys:
+        return "unexpected keys"
+    if not (isinstance(doc["version"], int) and not isinstance(doc["version"], bool) and 0 < doc["version"] < 1000):
+        return "bad version"
+    if doc["drive"] != drive_id:
+        return "names another drive"
+    if "error" in doc:
+        return None if _text(doc["error"]) and doc["error"] is not None else "bad error"
+    trip = doc["trip"]
+    if not (isinstance(trip, dict) and set(trip) <= POI_TRIP and all(v is None or _number(v) for v in trip.values())):
+        return "bad trip"
+    points = doc["points"]
+    if not (isinstance(points, list) and len(points) <= 200):
+        return "bad points"
+    for i, p in enumerate(points):
+        if not _poi_point(p):
+            return f"bad point {i}"
+    return None
 
 
 META = {                       # key -> check; anything else in a drive's .json fails
@@ -176,6 +231,13 @@ def problems(root):
         if path.is_dir():
             continue
         if rel in REPO_FILES:
+            continue
+        poi = POI.fullmatch(rel)
+        if poi:
+            size = path.stat().st_size
+            problem = f"too big ({size:,} bytes)" if size > MAX_JSON else check_poi(path.read_bytes(), poi.group(1))
+            if problem:
+                found.append(f"{rel}: {problem}")
             continue
         if not (DRIVE.fullmatch(rel) or LEGACY.fullmatch(rel)):
             found.append(f"{rel}: unexpected file")

@@ -406,6 +406,10 @@ class FakeStats:
         self.calls.append(("analysis_map", drive, x, y, z, filters, stat))
         return {"id": None, "state": "none"}
 
+    def poi(self, drive):
+        self.calls.append(("poi", drive))
+        return {"id": drive, "state": "pending"}
+
 
 def test_protocol_6_routes_the_analysis_requests(tmp_path):
     stats = FakeStats()
@@ -419,7 +423,16 @@ def test_protocol_6_routes_the_analysis_requests(tmp_path):
                            ("analysis_map", "d", "rpm", "load_pct", "trim_total", ["warm"], "mean")]
 
 
+def test_protocol_7_routes_the_points_of_interest_request(tmp_path):
+    stats = FakeStats()
+    ctl = cc.Controller(cp.Store(tmp_path), tmp_path / "status.json", stats=stats)
+    assert _ask(ctl, rid=1, cmd="hello")["protocol"] == cc.PROTOCOL >= 7
+    assert _ask(ctl, rid=2, cmd="poi", drive="2026-12-16/drive-101500")["poi"]["state"] == "pending"
+    assert _ask(ctl, rid=3, cmd="poi")["poi"]["id"] == "live"
+    assert stats.calls == [("poi", "2026-12-16/drive-101500"), ("poi", "live")]
+
+
 def test_analysis_is_unavailable_without_the_backend(tmp_path):
-    for cmd in ("drives", "analysis", "analysis_map"):
+    for cmd in ("drives", "analysis", "analysis_map", "poi"):
         r = _ask(_ctl(tmp_path), rid=1, cmd=cmd)
         assert not r["ok"] and "update CarPi" in r["error"]

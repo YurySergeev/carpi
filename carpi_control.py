@@ -62,6 +62,10 @@ Analysis (protocol 6; carpi_drives.Drives runs carpi_stats.py in a background th
   analysis_map  drive, x, y, z, filters, stat   an ECU-style map of z over x and y:
                            {map: {id, state, x: {col, step, start}, y, nx, ny, stat, cells:
                            [[ix, iy, value, rows]], rows}}; state loading while it's built
+  poi       drive          (protocol 7) "live" or a drive id: the drive's points of interest
+                           (carpi_poi.py): {poi: {id, state, trip, points: [{kind, level, t0, t1,
+                           text}], points_total}}. state: ready | pending (being worked out: ask
+                           again) | recording | none | error
 """
 import json
 import time
@@ -70,7 +74,7 @@ from pathlib import Path
 import carpi_net
 import carpi_presets as presets
 
-PROTOCOL = 6            # 2: the "live" request; 3: Wi-Fi, power and clock settings; 4: time zone; 5: uploads; 6: analysis
+PROTOCOL = 7            # 2: the "live" request; 3: Wi-Fi, power and clock settings; 4: time zone; 5: uploads; 6: analysis; 7: points of interest
 POWER_DELAY_S = 2       # shut down / restart this long after replying, so the reply gets out
 UNAVAILABLE = "not available on this Pi: update CarPi (git pull) and run  sudo ~/carpi/pi-setup/install.sh"
 SERVICE_UUID = "6c2a0001-4f3b-4d1e-9a57-3c8e2b7d5f10"
@@ -245,6 +249,8 @@ class Controller:
             return {"map": self._need(self.stats).analysis_map(
                 msg.get("drive", "live"), msg.get("x"), msg.get("y"), msg.get("z"),
                 msg.get("filters", []), msg.get("stat", "mean"))}
+        if cmd == "poi":
+            return {"poi": self._need(self.stats).poi(msg.get("drive", "live"))}
         if cmd == "power":
             action = msg.get("action")
             self._after = self._need(self.admin).power(action)      # raises for anything unknown

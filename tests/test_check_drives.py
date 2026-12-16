@@ -214,3 +214,70 @@ def test_main_reports_and_fails(tree, capsys):
     (tree / "evil.html").write_text("<script>")
     assert cd.main([str(tree)]) == 1
     assert "evil.html" in capsys.readouterr().out
+
+
+# ---------- points of interest (poi/, carpi_poi.py) ----------
+
+def _poi(tree):
+    """Real points-of-interest files for the tree's drives, as the Pi writes them."""
+    import carpi_poi
+    for drive in ("2026-09-26/drive-223818", "2026-09-26/drive-231349"):
+        old = 1_700_000_000
+        os.utime(tree / f"{drive}.csv", (old, old))
+        carpi_poi.write(tree, drive)
+    return tree / "poi" / "2026-09-26" / "drive-231349.json"
+
+
+def test_points_of_interest_pass(tree):
+    path = _poi(tree)
+    assert json.loads(path.read_text(encoding="utf-8"))["points"]
+    assert cd.problems(tree) == []
+
+
+def test_an_error_record_passes(tree):
+    path = _poi(tree)
+    path.write_text(json.dumps({"version": 1, "drive": "2026-09-26/drive-231349", "error": "ValueError: no rows"}))
+    assert cd.problems(tree) == []
+
+
+def _bad_point(**change):
+    p = {"kind": "pull", "level": "info", "t0": 1.0, "t1": 2.0, "text": "Full-throttle pull", "v": {"rpm_max": 6000}}
+    p.update(change)
+    return p
+
+
+@pytest.mark.parametrize("change, fragment", [
+    ({"points": [_bad_point(kind="exploit")]}, "bad point 0"),
+    ({"points": [_bad_point(level="fatal")]}, "bad point 0"),
+    ({"points": [_bad_point(text="x" * 300)]}, "bad point 0"),
+    ({"points": [_bad_point(v={"nested": {"a": 1}})]}, "bad point 0"),
+    ({"points": [_bad_point(t0="12:30")]}, "bad point 0"),
+    ({"points": [dict(_bad_point(), extra=1)]}, "bad point 0"),
+    ({"points": "lots"}, "bad points"),
+    ({"trip": {"secret": 1}}, "bad trip"),
+    ({"trip": {"fuel_l": "a lot"}}, "bad trip"),
+    ({"drive": "2026-09-26/drive-223818"}, "names another drive"),
+    ({"version": True}, "bad version"),
+    ({"html": "<script>"}, "unexpected keys"),
+])
+def test_bad_points_of_interest_fail(tree, change, fragment):
+    path = _poi(tree)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc.update(change)
+    path.write_text(json.dumps(doc))
+    assert cd.problems(tree) == [f"poi/2026-09-26/drive-231349.json: {fragment}"]
+
+
+@pytest.mark.parametrize("name", ["poi/notes.json", "poi/2026-09-26/drive-231349.csv", "poi/x/../drive-1.json",
+                                  "poi/2026-09-26/drive-231349.json.tmp", "poi/poi/2026-09-26/drive-231349.json"])
+def test_other_files_in_poi_fail(tree, name):
+    (tree / name).parent.mkdir(parents=True, exist_ok=True)
+    (tree / name).write_text("{}")
+    assert any(p.startswith(name.replace("x/../", "")) or "unexpected file" in p for p in cd.problems(tree))
+
+
+def test_poi_names_match_carpi_poi():
+    import carpi_poi
+    assert cd.POI_KINDS == set(carpi_poi.KINDS)
+    assert cd.POI_TRIP == set(carpi_poi.TRIP_KEYS)
+    assert cd.POI_LEVELS == set(carpi_poi.LEVELS)

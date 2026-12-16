@@ -57,7 +57,7 @@ def private(meta_path):
 
 def build(include, exclude, dirs=None):
     from carpi_app import config
-    from carpi_app.data import Store
+    from carpi_app.data import Store, poi_file
 
     BUILD.mkdir(parents=True, exist_ok=True)
     for child in BUILD.iterdir():            # keep .git so the Render repo history survives rebuilds
@@ -84,6 +84,11 @@ def build(include, exclude, dirs=None):
         shutil.copy2(info.path, dst)
         if side.exists():
             shutil.copy2(side, dst.with_suffix(".json"))
+        poi = poi_file(info.path)                  # its points of interest (carpi_poi.py)
+        if poi:
+            out = BUILD / "drives" / "poi" / rel.with_suffix(".json")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(poi, out)
         n += 1
         size += dst.stat().st_size
     note = f"; left out {hidden} private drive(s)" if hidden else ""
