@@ -52,12 +52,15 @@ yes_no() {   # yes_no LABEL COMMAND...: "yes" if the command succeeds
   if "${@:2}" >/dev/null 2>&1; then echo "  yes  $1"; else echo "  NO   $1"; bad=1; fi
 }
 cloud_init_off() { [ ! -d /etc/cloud ] || [ -e "$cloud_off" ]; }
-unit_off() { ! installed "$1" || { ! systemctl is-enabled -q "$1" && ! systemctl is-active -q "$1"; }; }
+# A boot unit that already ran this boot stays "active" until the reboot: disabled is what counts
+not_at_boot() { ! installed "$1" || ! systemctl is-enabled -q "$1"; }
+timer_off() { not_at_boot "$1" && ! systemctl is-active -q "$1"; }
 
 check() {
   yes_no "can0 waits for the CAN HAT, not the network" grep -q "udevadm wait" /etc/systemd/system/can0.service
   yes_no "cloud-init off" cloud_init_off
-  for u in $BOOT_UNITS $TIMERS; do yes_no "$u off" unit_off "$u"; done
+  for u in $BOOT_UNITS; do yes_no "$u off at boot" not_at_boot "$u"; done
+  for t in $TIMERS; do yes_no "$t off" timer_off "$t"; done
   yes_no "swap in RAM only" grep -qx "Mechanism=zram" "$swap_conf"
   if [ -e /var/swap ]; then
     echo "  wait /var/swap is still in use: reboot, then run install.sh again to delete it"
