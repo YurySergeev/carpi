@@ -39,6 +39,8 @@ class FakeEcu(threading.Thread):
         self.engine_on = True
         self.stop = False
         self.mode06 = False
+        self.codes = None           # {0x03: [b, ...], 0x07: [...]}: code replies after the count byte
+        self.services = set()       # every service the logger asked for (single-frame requests)
         self.pending = []           # consecutive frames waiting for the logger's flow control
 
     def send(self, data):
@@ -86,6 +88,8 @@ class FakeEcu(threading.Thread):
             if rx is None or not self.engine_on or rx.arbitration_id not in (cl.ENGINE_TX, cl.FUNCTIONAL_ID):
                 continue
             d = list(rx.data)
+            if 1 <= d[0] <= 7:
+                self.services.add(d[1])
             if d[0] == 0x30 and self.pending:                      # flow control -> the rest
                 for frame in self.pending:
                     self.send(frame)
@@ -94,6 +98,9 @@ class FakeEcu(threading.Thread):
                 self.answer(d[2])
             elif d[0] == 0x02 and d[1] == 0x06 and self.mode06:
                 self.answer06(d[2])
+            elif d[0] == 0x01 and self.codes is not None and d[1] in self.codes:
+                body = self.codes[d[1]]
+                self.send([2 + len(body), d[1] + 0x40, len(body) // 2] + body)
         self.bus.shutdown()
 
 
@@ -363,17 +370,20 @@ def test_each_drive_records_the_pis_power_health(rig, monkeypatch):
 def test_each_drive_records_the_cars_health(rig):
     rig.ecu.supported |= HEALTH_PIDS
     rig.ecu.mode06 = True
+    rig.ecu.codes = {0x03: [], 0x07: [0x21, 0x87]}               # nothing stored, P2187 pending
     rig.logger.start()
     assert _wait(lambda: (_status(rig).get("car") or {}).get("misfires") is not None)
     assert _status(rig)["car"] == {"mil": False, "codes": 0, "ready": 6, "monitors": 7, "not_ready": ["evap"],
                                    "km_cleared": 1834, "warmups": 41, "misfires": [0, 0, 3, 0],
-                                   "misfires_avg": [0, 0, 1, 0]}
+                                   "misfires_avg": [0, 0, 1, 0], "dtcs": [], "pending": ["P2187"]}
     _finish(rig)
     [(_, rows, meta)] = _drives(rig)
     car = meta["car"]
     assert (car["mil"], car["dtc_count"], car["km_with_mil"], car["warmups_since_cleared"]) == (False, 0, 0, 41)
     assert car["ready"]["evap"] is False and car["this_drive"]["catalyst"] is False
     assert car["misfires"] == {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]}
+    assert (car["codes"], car["pending"]) == ([], ["P2187"])
+    assert {0x01, 0x03, 0x06, 0x07} <= rig.ecu.services and 0x04 not in rig.ecu.services   # never clears codes
     assert all(float(r["rpm"]) == 800 for r in rows[:-1])        # the rows carried on around the reads
 
 

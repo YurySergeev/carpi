@@ -19,7 +19,7 @@ It took two tries. In July, a passive `candump` on the OBD port showed exactly o
 
 ## What it does
 
-- **Polls the ECU over SocketCAN** with standard OBD-II Mode 01 requests, including a small hand-rolled ISO-TP layer for multi-frame replies (boost pressure).
+- **Polls the ECU over SocketCAN** with standard OBD-II requests (Mode 01 live data; Modes 03, 06 and 07 for trouble codes and misfire counts), including a small hand-rolled ISO-TP layer for multi-frame replies (boost pressure, misfire records).
 - **Logs automatically.** It detects when the engine starts, opens a new CSV, and closes it when the ignition goes off. Nothing to start by hand.
 - **Won't drain the battery.** It never transmits while the car's bus is asleep.
 - **Survives power cuts.** The car's USB port dies instantly at ignition-off; `fsync` every 5 s and atomic metadata writes mean at most a few seconds are lost.
@@ -138,7 +138,7 @@ Full report: [docs/baseline-2026-09-25.md](docs/baseline-2026-09-25.md)
 
 ## A note on safety
 
-CarPi only reads. The logger sends standard OBD-II Mode 01 requests, the same ones any scan tool sends. The one-time oil check (`probe_oil.py`) adds a single UDS ReadDataByIdentifier (`0x22`) request, which can't change anything either. Nothing ever writes to the car, changes its diagnostic session or unlocks anything. Don't fiddle with it while driving.
+CarPi only reads. The logger sends standard OBD-II requests, the same ones any scan tool sends: Mode 01 for live data, and Modes 03, 06 and 07 to read trouble codes and misfire counts. It never sends Mode 04, the request that clears codes. The one-time oil check (`probe_oil.py`) adds a single UDS ReadDataByIdentifier (`0x22`) request, which can't change anything either. Nothing ever writes to the car, changes its diagnostic session or unlocks anything. Don't fiddle with it while driving.
 
 ## License
 

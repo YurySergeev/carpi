@@ -72,11 +72,12 @@ Refreshed every 30 s (drives from Dec 2026 on): `pi`, the Pi's own health over t
 
 The record is saved with the regular refresh, not the moment a flag appears: the supply sags as the ignition turns off, so an `under_voltage_first_s` in a drive's last seconds is that sag, not a problem while driving.
 
-Read at the drive's start and every 60 s, refreshed with the `.json` (drives from Dec 2026 on): `car`, the car's own health. Read-only requests only: Mode 01, plus Mode 06 `A0` and `A2`–`A5`. Any field the engine didn't answer is `null`.
+Read at the drive's start and every 60 s, refreshed with the `.json` (drives from Dec 2026 on): `car`, the car's own health. Read-only requests only: Mode 01, Mode 03 and 07 (codes), plus Mode 06 `A0` and `A2`–`A5`. Any field the engine didn't answer is `null`.
 
 - `mil`: the check-engine light is on. `dtc_count`: how many trouble codes are stored (not which; CarPi doesn't read codes).
 - `ready`: readiness monitors since codes were last cleared (PID 01), `{monitor: complete}` for the monitors this engine has: `misfire`, `fuel_system`, `components`, `catalyst`, `heated_catalyst`, `evap`, `secondary_air`, `ac`, `o2_sensor`, `o2_heater`, `egr_vvt`. `this_drive`: the same for this drive cycle (PID 41).
 - `km_since_cleared` (PID 31), `warmups_since_cleared` (PID 30), `km_with_mil` (PID 21).
+- `codes`, `pending`: the trouble codes themselves (`["P0171"]`), stored (Mode 03) and pending (Mode 07, one drive cycle before a code is stored). Read at the start, whenever `dtc_count` changes, and every 5 minutes. Read-only: CarPi never clears codes.
 - `misfires`: Mode 06 misfire counts per cylinder, `{"this_cycle": [...], "avg_10": [...]}`: this (or the last) driving cycle, and the average of the last 10. `null` if the engine doesn't answer Mode 06; the logger then stops asking for that drive.
 
 ## Tags

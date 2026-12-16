@@ -243,6 +243,29 @@ MONITORS_CD = ["catalyst", "heated_catalyst", "evap", "secondary_air", "ac", "o2
 MISFIRE_SUPPORT_MID = 0xA0
 MISFIRE_MIDS = [0xA2, 0xA3, 0xA4, 0xA5]
 TID_AVG_10, TID_THIS_CYCLE = 0x0B, 0x0C   # average of the last 10 driving cycles / this (or the last) one
+# Trouble codes, read-only (approved Dec 16): Mode 03 stored, Mode 07 pending. Never Mode 04, which clears them.
+CODE_SERVICES = {"codes": 0x03, "pending": 0x07}
+CODES_EVERY = 300.0     # seconds between code reads, besides the drive's start and a change in the count
+
+
+def decode_dtcs(data):
+    """A Mode 03/07 reply (after 43/47) -> ["P0171", ...]. On CAN the codes follow a count byte; a
+    reply without it is accepted too. 2 bytes per code; empty slots (0000) are dropped. None if the
+    reply doesn't fit either layout."""
+    if not data:
+        return None
+    if len(data) == 1 + 2 * data[0]:
+        raw = data[1:]
+    elif len(data) % 2 == 0:
+        raw = data
+    else:
+        return None
+    codes = []
+    for i in range(0, len(raw), 2):
+        a, b = raw[i], raw[i + 1]
+        if a or b:
+            codes.append(f"{'PCBU'[a >> 6]}{(a >> 4) & 3}{a & 0xF:X}{b:02X}")
+    return codes
 
 
 def mil_and_codes(data):
@@ -305,9 +328,11 @@ class CarHealth:
         self.engine, self.supported = engine, set(supported)
         self.block = {"mil": None, "dtc_count": None, "ready": None, "this_drive": None,
                       "km_since_cleared": None, "warmups_since_cleared": None, "km_with_mil": None,
-                      "misfires": None}
+                      "misfires": None, "codes": None, "pending": None}
         self.mids = []
         self.last = None
+        self.codes_read = None          # when the codes were last read
+        self.codes_count = None         # the stored-code count they were read at
 
     def _ask(self, pid, service=0x01):
         if service == 0x01 and pid not in self.supported:
@@ -316,6 +341,14 @@ class CarHealth:
             return self.engine.request(pid, service)
         except Exception:       # never stop a drive over a health reading
             return None
+
+    def _read_codes(self, now):
+        for key, service in CODE_SERVICES.items():
+            try:
+                self.block[key] = self.engine.read_codes(service)
+            except Exception:
+                self.block[key] = None
+        self.codes_read, self.codes_count = now, self.block["dtc_count"]
 
     def start(self, now):
         b = self.block
@@ -338,6 +371,9 @@ class CarHealth:
         this_drive = monitors(self._ask(0x41))
         if this_drive is not None:
             self.block["this_drive"] = this_drive
+        if (self.codes_read is None or self.block["dtc_count"] != self.codes_count
+                or now - self.codes_read >= CODES_EVERY):
+            self._read_codes(now)
         if self.mids:
             counts = [misfire_counts(m, self._ask(m, 0x06)) for m in self.mids]
             if all(c == (None, None) for c in counts):
@@ -354,7 +390,8 @@ class CarHealth:
         return {"mil": b["mil"], "codes": b["dtc_count"], "ready": sum(ready.values()), "monitors": len(ready),
                 "not_ready": [name for name, done in ready.items() if not done],
                 "km_cleared": b["km_since_cleared"], "warmups": b["warmups_since_cleared"],
-                "misfires": misfires.get("this_cycle"), "misfires_avg": misfires.get("avg_10")}
+                "misfires": misfires.get("this_cycle"), "misfires_avg": misfires.get("avg_10"),
+                "dtcs": b["codes"], "pending": b["pending"]}
 
 
 class NegativeResponse(Exception):
@@ -444,6 +481,15 @@ class Engine:
         p = self._transact([service, pid])
         if p is not None and len(p) >= 2 and p[0] == service + 0x40 and p[1] == pid:
             return p[2:]
+        return None
+
+    def read_codes(self, service):
+        """Trouble codes: service 0x03 (stored) or 0x07 (pending), read-only. A list, or None."""
+        if service not in CODE_SERVICES.values():
+            raise ValueError(f"not a code-reading service: {service:#04x}")
+        p = self._transact([service])
+        if p is not None and len(p) >= 1 and p[0] == service + 0x40:
+            return decode_dtcs(p[1:])
         return None
 
     def read_did(self, did, pending_wait=2.0):

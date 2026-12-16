@@ -19,7 +19,7 @@ If the engine doesn't answer on its physical address (`0x7E0`), the logger falls
 
 ## Multi-frame replies (ISO-TP)
 
-Boost pressure (PID `0x70`) comes back as 12 bytes, too long for one CAN frame. The ECU sends a First Frame, CarPi answers with a Flow Control frame (`30 00 05`: send everything, 5 ms apart), and the ECU sends Consecutive Frames. The reassembly is about 20 lines in `Engine._receive()`, so `python-can` stays the only dependency. `Engine.request()` (OBD-II Mode 01) and `Engine.read_did()` (UDS `0x22`, below) both use it.
+Boost pressure (PID `0x70`) comes back as 12 bytes, too long for one CAN frame. The ECU sends a First Frame, CarPi answers with a Flow Control frame (`30 00 05`: send everything, 5 ms apart), and the ECU sends Consecutive Frames. The reassembly is about 20 lines in `Engine._receive()`, so `python-can` stays the only dependency. `Engine.request()` (OBD-II Mode 01 and 06), `Engine.read_codes()` (Modes 03 and 07) and `Engine.read_did()` (UDS `0x22`, below) all use it.
 
 ## Data path
 

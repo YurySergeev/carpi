@@ -62,6 +62,12 @@ def _pi(v):
 CAR_MONITORS = {"misfire", "fuel_system", "components", "catalyst", "heated_catalyst", "evap",
                 "secondary_air", "ac", "o2_sensor", "o2_heater", "egr_vvt"}
 CAR_COUNTS = {"dtc_count", "km_since_cleared", "warmups_since_cleared", "km_with_mil"}
+DTC = re.compile(r"[PCBU][0-3][0-9A-F]{3}")      # a trouble code: P0171
+
+
+def _dtcs(v):
+    return v is None or (isinstance(v, list) and len(v) <= 32
+                         and all(isinstance(x, str) and DTC.fullmatch(x) for x in v))
 
 
 def _count(v):
@@ -79,7 +85,8 @@ def _misfires(v):
 
 
 def _car(v):
-    return (isinstance(v, dict) and set(v) <= CAR_COUNTS | {"mil", "ready", "this_drive", "misfires"}
+    return (isinstance(v, dict) and set(v) <= CAR_COUNTS | {"mil", "ready", "this_drive", "misfires", "codes", "pending"}
+            and _dtcs(v.get("codes")) and _dtcs(v.get("pending"))
             and (v.get("mil") is None or isinstance(v["mil"], bool))
             and all(_count(v.get(k)) for k in CAR_COUNTS)
             and _monitors(v.get("ready")) and _monitors(v.get("this_drive")) and _misfires(v.get("misfires")))

@@ -96,7 +96,8 @@ CAR = {"mil": False, "dtc_count": 0,
        "ready": {"misfire": True, "catalyst": True, "evap": False, "o2_sensor": True},
        "this_drive": {"catalyst": False, "evap": False},
        "km_since_cleared": 1834, "warmups_since_cleared": 41, "km_with_mil": 0,
-       "misfires": {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]}}
+       "misfires": {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]},
+       "codes": ["P0171"], "pending": ["P2187", "U0100", "C0035", "B1A00"]}
 
 
 def test_the_cars_health_record_passes(tree):
@@ -112,6 +113,8 @@ def test_the_cars_health_record_passes(tree):
     "ok", dict(CAR, html="<b>"), dict(CAR, mil="no"), dict(CAR, dtc_count="0"), dict(CAR, dtc_count=-1),
     dict(CAR, km_since_cleared=1.5), dict(CAR, ready={"<script>": True}), dict(CAR, ready={"evap": "yes"}),
     dict(CAR, misfires={"this_cycle": [0] * 9}), dict(CAR, misfires={"other": [0]}),
+    dict(CAR, codes="P0171"), dict(CAR, codes=["P4171"]), dict(CAR, codes=["p0171"]), dict(CAR, codes=["<b>"]),
+    dict(CAR, pending=["P0171"] * 33), dict(CAR, pending=[171]),
 ])
 def test_a_bad_car_record_fails(tree, car):
     _meta(tree, car=car)

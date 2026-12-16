@@ -63,10 +63,28 @@ def test_an_unexpected_misfire_reply_records_nothing(data):
     assert cl.misfire_counts(0xA2, data) == (None, None)       # truncated, or another MID's records
 
 
+# ---------- trouble codes (Mode 03 stored, Mode 07 pending) ----------
+
+@pytest.mark.parametrize("data, codes", [
+    (bytes([1, 0x01, 0x71]), ["P0171"]),                                   # CAN: count, then codes
+    (bytes([2, 0x21, 0x87, 0x22, 0x79]), ["P2187", "P2279"]),
+    (bytes([4, 0x40, 0x35, 0x9A, 0x00, 0xC1, 0x00, 0x00, 0x00]), ["C0035", "B1A00", "U0100"]),
+    (bytes([0]), []),                                                      # no codes
+    (bytes([0x01, 0x71, 0x03, 0x00]), ["P0171", "P0300"]),                 # no count byte
+])
+def test_trouble_codes_decode(data, codes):
+    assert cl.decode_dtcs(data) == codes
+
+
+@pytest.mark.parametrize("data", [None, b"", bytes([2, 0x01, 0x71])])
+def test_a_garbled_code_reply_is_none(data):
+    assert cl.decode_dtcs(data) is None
+
+
 # ---------- CarHealth ----------
 
 class FakeEngine:
-    """Answers (service, pid) from a dict; counts every request."""
+    """Answers (service, pid) from a dict, and (service, None) for the code reads; counts every request."""
 
     def __init__(self, answers, broken=False):
         self.answers, self.broken, self.asked = answers, broken, []
@@ -77,6 +95,12 @@ class FakeEngine:
             raise OSError("bus gone")
         return self.answers.get((service, pid))
 
+    def read_codes(self, service):
+        self.asked.append((service, None))
+        if self.broken:
+            raise OSError("bus gone")
+        return self.answers.get((service, None))
+
 
 HEALTHY = {
     (1, 0x01): bytes([0x00, 0x07, 0x65, 0x04]), (1, 0x41): bytes([0x00, 0x07, 0x65, 0x05]),
@@ -84,6 +108,7 @@ HEALTHY = {
     (6, 0xA0): bytes([0x78, 0, 0, 0]),
     (6, 0xA2): _records(0xA2, 0, 0), (6, 0xA3): _records(0xA3, 0, 0),
     (6, 0xA4): _records(0xA4, 1, 3), (6, 0xA5): _records(0xA5, 0, 0),
+    (3, None): [], (7, None): ["P2187"],
 }
 SUPPORTED = {0x01, 0x21, 0x30, 0x31, 0x41}
 
@@ -98,7 +123,8 @@ def test_a_drive_start_reads_everything_once():
         "this_drive": {"misfire": True, "fuel_system": True, "components": True, "catalyst": False,
                        "evap": False, "o2_sensor": True, "o2_heater": True},
         "km_since_cleared": 1834, "warmups_since_cleared": 41, "km_with_mil": 0,
-        "misfires": {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]}}
+        "misfires": {"this_cycle": [0, 0, 3, 0], "avg_10": [0, 0, 1, 0]},
+        "codes": [], "pending": ["P2187"]}
 
 
 def test_updates_come_every_minute_and_skip_the_once_per_drive_values():
@@ -109,7 +135,35 @@ def test_updates_come_every_minute_and_skip_the_once_per_drive_values():
     assert not car.update(now=30)
     assert engine.asked == []
     assert car.update(now=61)
-    assert engine.asked == [(1, 0x01), (1, 0x41), (6, 0xA2), (6, 0xA3), (6, 0xA4), (6, 0xA5)]
+    assert engine.asked == [(1, 0x01), (1, 0x41), (6, 0xA2), (6, 0xA3), (6, 0xA4), (6, 0xA5)]   # no code reads
+
+
+def test_codes_are_read_again_when_the_count_changes_and_every_5_minutes():
+    answers = dict(HEALTHY)
+    engine = FakeEngine(answers)
+    car = cl.CarHealth(engine, SUPPORTED)
+    car.start(now=0)
+    reads = lambda: [a for a in engine.asked if a[1] is None]
+    assert reads() == [(3, None), (7, None)]
+    engine.asked.clear()
+    answers[(1, 0x01)] = bytes([0x81, 0x07, 0x65, 0x04])     # light on, 1 code stored
+    answers[(3, None)] = ["P0171"]
+    car.update(now=61)
+    assert reads() == [(3, None), (7, None)] and car.block["codes"] == ["P0171"] and car.block["mil"] is True
+    engine.asked.clear()
+    car.update(now=122)                                         # same count, under 5 minutes: no reads
+    assert reads() == []
+    car.update(now=362)                                         # 5 minutes since the reads at 61 s
+    assert reads() == [(3, None), (7, None)]
+
+
+def test_the_logger_never_clears_codes():
+    engine = FakeEngine(HEALTHY)
+    car = cl.CarHealth(engine, SUPPORTED)
+    car.start(now=0)
+    for t in range(61, 1000, 61):
+        car.update(now=t)
+    assert not [a for a in engine.asked if a[0] == 0x04]
 
 
 def test_unsupported_mode_01_values_are_never_asked():
@@ -145,7 +199,7 @@ def test_the_summary_for_the_phone_is_compact():
     car.start(now=0)
     assert car.summary() == {"mil": False, "codes": 0, "ready": 6, "monitors": 7, "not_ready": ["evap"],
                              "km_cleared": 1834, "warmups": 41, "misfires": [0, 0, 3, 0],
-                             "misfires_avg": [0, 0, 1, 0]}
+                             "misfires_avg": [0, 0, 1, 0], "dtcs": [], "pending": ["P2187"]}
 
 
 def test_a_failing_bus_leaves_nulls_and_never_raises():

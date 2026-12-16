@@ -117,7 +117,8 @@ def test_status_reply_while_logging_with_car_health_is_small(tmp_path):
         "car": {"mil": True, "codes": 127, "ready": 3, "monitors": 11,
                 "not_ready": ["heated_catalyst", "secondary_air", "o2_heater", "egr_vvt", "catalyst", "evap",
                               "o2_sensor", "ac"],
-                "km_cleared": 65535, "warmups": 255, "misfires": [65535] * 8, "misfires_avg": [65535] * 8}}))
+                "km_cleared": 65535, "warmups": 255, "misfires": [65535] * 8, "misfires_avg": [65535] * 8,
+                "dtcs": ["P2187"] * 8, "pending": ["U0100"] * 8}}))
     s = carpi_system.Sampler(root=root, disk=tmp_path, run=lambda cmd: None)
     ctl = cc.Controller(cp.Store(tmp_path), status, system=s.snapshot)
     out = ctl.handle_line(json.dumps({"rid": 1, "cmd": "status"}))

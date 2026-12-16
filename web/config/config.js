@@ -230,7 +230,7 @@ class DemoLink {
       rows: Math.round(elapsed * rate), rows_per_s: +rate.toFixed(2), req_per_s: DEFAULT_REQ_PER_S,
       hz: DEFAULT_HZ, preset: { id: preset.id, name: preset.name },
       car: { mil: false, codes: 0, ready: 6, monitors: 7, not_ready: ["evap"], km_cleared: 1834, warmups: 41,
-        misfires: [0, 0, 1, 0], misfires_avg: [0, 0, 0, 0] },
+        misfires: [0, 0, 1, 0], misfires_avg: [0, 0, 0, 0], dtcs: [], pending: ["P2187"] },
     };
   }
 
@@ -980,6 +980,45 @@ const MONITOR_NAMES = { misfire: "misfire", fuel_system: "fuel system", componen
   catalyst: "catalyst", heated_catalyst: "heated catalyst", evap: "EVAP", secondary_air: "secondary air",
   ac: "A/C", o2_sensor: "O2 sensor", o2_heater: "O2 heater", egr_vvt: "EGR/VVT" };
 
+// Trouble codes: the standard (SAE J2012) wording for the generic codes most likely on this engine,
+// including the two a PCV / intake leak sets (P2187, P2279). Others get their family.
+const DTC_TEXT = {
+  P0010: "Camshaft position actuator circuit (bank 1)", P0011: "Camshaft timing over-advanced (bank 1)",
+  P0016: "Crankshaft/camshaft position correlation (bank 1)", P0030: "O2 sensor heater circuit (bank 1, sensor 1)",
+  P0068: "MAP/MAF to throttle position correlation", P0087: "Fuel rail pressure too low",
+  P0088: "Fuel rail pressure too high", P0101: "MAF sensor range/performance",
+  P0106: "MAP sensor range/performance", P0111: "Intake air temperature sensor range/performance",
+  P0121: "Throttle position sensor A range/performance", P0128: "Coolant below thermostat regulating temperature",
+  P0130: "O2 sensor circuit (bank 1, sensor 1)", P0136: "O2 sensor circuit (bank 1, sensor 2)",
+  P0171: "System too lean (bank 1)", P0172: "System too rich (bank 1)",
+  P0234: "Turbo overboost", P0299: "Turbo underboost",
+  P0300: "Random/multiple cylinder misfire", P0301: "Cylinder 1 misfire", P0302: "Cylinder 2 misfire",
+  P0303: "Cylinder 3 misfire", P0304: "Cylinder 4 misfire", P0325: "Knock sensor 1 circuit (bank 1)",
+  P0335: "Crankshaft position sensor A circuit", P0340: "Camshaft position sensor A circuit (bank 1)",
+  P0420: "Catalyst efficiency below threshold (bank 1)", P0441: "EVAP system incorrect purge flow",
+  P0442: "EVAP system small leak", P0455: "EVAP system large leak", P0456: "EVAP system very small leak",
+  P0506: "Idle rpm lower than expected", P0507: "Idle rpm higher than expected",
+  P0562: "System voltage low", P0563: "System voltage high", P0606: "Engine computer processor fault",
+  P2004: "Intake manifold runner stuck open (bank 1)", P2015: "Intake manifold runner position sensor range (bank 1)",
+  P2096: "Post-catalyst fuel trim too lean (bank 1)", P2097: "Post-catalyst fuel trim too rich (bank 1)",
+  P2187: "System too lean at idle (bank 1)", P2188: "System too rich at idle (bank 1)",
+  P2279: "Intake air system leak", P2293: "Fuel pressure regulator 2 performance",
+  U0100: "Lost communication with the engine computer",
+};
+const DTC_FAMILY = { 0: "fuel and air metering", 1: "fuel and air metering", 2: "fuel and air metering (injectors)",
+  3: "ignition or misfire", 4: "emission controls", 5: "speed, idle control and inputs",
+  6: "computer and outputs", 7: "transmission", 8: "transmission", 9: "transmission", A: "hybrid system" };
+
+function dtcText(code) {
+  if (DTC_TEXT[code]) return DTC_TEXT[code];
+  const [kind, d1, d2] = code;
+  if (kind === "P" && (d1 === "1" || d1 === "3")) return "VW/Audi-specific code: look it up";
+  if (kind === "P" && d1 === "2" && d2 === "A") return `${code.slice(0, 3)}xx: O2 sensors`;   // P0Axx is hybrid, P2Axx isn't
+  if (kind === "P") return `${code.slice(0, 3)}xx: ${DTC_FAMILY[d2] || "powertrain"}`;
+  return { C: "chassis code (brakes, suspension, steering)", B: "body code (airbags, comfort)",
+    U: "network code (modules not talking)" }[kind] || "";
+}
+
 function misfireText(counts, avg) {
   const hits = (xs) => (xs || []).map((n, i) => [i + 1, n]).filter(([, n]) => num(n) && n > 0);
   const now = hits(counts).map(([cyl, n]) => `cyl ${cyl}: ${n}`).join(", ") || "none";
@@ -994,6 +1033,8 @@ function carHealthRows(c) {
     const codes = num(c.codes) ? ` · ${c.codes} code${c.codes === 1 ? "" : "s"}` : "";
     rows.push(["Check engine", `${c.mil ? "ON" : "off"}${codes}`]);
   }
+  for (const code of c.dtcs || []) rows.push(["Stored code", `${code} · ${dtcText(code)}`]);
+  for (const code of c.pending || []) rows.push(["Pending code", `${code} · ${dtcText(code)}`]);
   if (num(c.monitors) && c.monitors > 0) {
     const waiting = (c.not_ready || []).map((m) => MONITOR_NAMES[m] || m).join(", ");
     rows.push(["Monitors", `${c.ready} of ${c.monitors} ready${waiting ? ` (${waiting} not yet)` : ""}`]);
