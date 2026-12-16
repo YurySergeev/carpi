@@ -21,4 +21,6 @@ An interactive viewer for drive logs from a Raspberry Pi CAN logger on a 2017 Au
 - **Compare drives**: per-drive trends, distributions and overlays.
 - **3-axis map**: ECU-style tables (e.g. timing by rpm × load), as a grid or a 3D surface.
 
-`drives/` holds the raw CSVs: standard OBD-II PIDs only, no GPS.
+`drives/` holds the raw CSVs: standard OBD-II PIDs plus, on newer drives, GPS speed and g-forces (no
+positions). `tracks.enc`, when present, is the password-protected route map's trimmed tracks, encrypted;
+only the hosted analyzer has the key.

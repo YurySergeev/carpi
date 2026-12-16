@@ -32,7 +32,7 @@ Identical copies of a file in two folders are only listed once.
 | **Health** | Every drive, one number each: cold-start warm-up time, charging voltage, idle fuel trim, rear O2 trim (catalyst) and misfires. The grey band is where most drives fell before the latest 5 (the car's own normal), and a verdict says whether the latest 5 have moved more than drive-to-drive scatter explains. Ignores the sidebar's drive picks. Click a point to open that drive. The math is `health.py`, shared with the public viewer. |
 | **Dyno** | Estimated engine hp and lb-ft against rpm for every full-throttle pull in the selected drives (2+ s in one gear across 1,500+ rpm; in D the gearbox upshifts too early, so use S or the paddles). Colour by tag to compare before and after. The assumptions (weight, drag, drivetrain loss, SAE J1349 weather correction) are listed on the tab and in `dyno.py`. With the motion sensor fitted, a pull is measured from its forward g instead, which corrects for hills; the table shows the speed-only figure beside it as a check. Click a curve to open the pull. |
 | **Points** | Each drive's points of interest, written by the Pi after every drive (`carpi_poi.py`, `logs/poi/`): warm-ups, 0–60 and other runs, full-throttle and redline pulls, hard braking, the battery at start, warnings. **Personal bests** over every drive on top, then the points of the drives picked in the sidebar. Click a row to open it in the time series. For drives that came to this PC without a file: `python carpi_poi.py --logs logs`. |
-| **Route map** | Only on your own PC, never in the public app. The selected drives' routes from their private GPS tracks (`logs/gps/`), coloured by any channel, with the points of interest as big dots; click the route or a dot to open that moment. **Street map** loads OpenStreetMap tiles for the area on screen; **Plain (offline)** draws the route on its own and sends nothing anywhere. |
+| **Route map** | The selected drives' routes from their GPS tracks (`logs/gps/`), coloured by any channel, with the points of interest as big dots; click the route or a dot to open that moment. **Street map** loads OpenStreetMap tiles for the area on screen; **Plain (offline)** draws the route on its own and sends nothing anywhere. On your PC: every track in full. In the public app: behind a password, only trimmed pieces (nothing within 2+ miles of any start or end, drives at least 3 days old), and only once it's set up ([data-sync.md](../docs/data-sync.md)). |
 | **3-axis map** | Bins X and Y like an ECU table (e.g. rpm × load) and shows mean, median, max, p95 or count of Z in each cell, as a table or a 3D surface. Pick **Tag A and Tag B** to get an A − B difference map (e.g. timing after the tune minus baseline). |
 
 ## Extending it
@@ -91,6 +91,8 @@ A first visit after the service has been asleep takes about a minute while Rende
 
 Hugging Face also works (`python deploy/publish.py hf --repo NAME/carpi-analyzer`), but Docker Spaces need PRO since July 2026.
 
-Public mode (`CARPI_PUBLIC=1`) hides the rescan button and local paths. The Query box always uses
+Public mode (`CARPI_PUBLIC=1`) hides the rescan button and local paths. The Route map appears there only
+with `CARPI_TRACK_KEY`, `CARPI_ROUTE_PASSWORD` and a `tracks.enc` that opens (`deploy/route_setup.py`); each
+login sends an alert to `CARPI_NTFY`. The Query box always uses
 `safe_query.py`, a whitelist parser (columns, numbers, comparisons, and/or/not, arithmetic, `abs`,
 `.between`, `.isna`), so nothing typed there can run code. Locally `python -m carpi_app` works as before.

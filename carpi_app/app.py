@@ -5,7 +5,7 @@ import webbrowser
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
-from . import __version__, config, filters
+from . import __version__, config, filters, route_login
 from .examples import EXAMPLES
 from .data import Store
 from .views import G_DRIVES, G_FILTERS, G_QUERY, G_STATUS, JUMP, TABS, active_views, sig_stores
@@ -50,18 +50,22 @@ def sidebar(store):
 
 
 def create_app(store):
-    views = active_views()                # the route map stays out of the public app
+    views = active_views(store)           # public: the route map only once it's set up
     # Public mode loads Dash/Plotly JavaScript from a CDN so a small hosted server only serves data.
     app = Dash(__name__, title="CarPi Analyzer", suppress_callback_exceptions=True,
                serve_locally=not config.PUBLIC,
                update_title=None,
                meta_tags=[{"name": "viewport", "content": "width=device-width, initial-scale=1"}])
+    if config.PUBLIC:                     # the route map's login lasts until the browser closes
+        app.server.secret_key = route_login.session_secret(config.TRACK_KEY)
+        app.server.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=True,
+                                 SESSION_COOKIE_SAMESITE="Lax")
     ids = [v.id for v in views]
     start_tab = "guide" if config.PUBLIC and "guide" in ids else next(i for i in ids if i != "guide")
     app.layout = html.Div([
         dcc.Store(id=JUMP),
         dcc.Location(id="g-url", refresh=False),
-        *sig_stores(),
+        *sig_stores(views),
         sidebar(store),
         html.Main([
             dcc.Tabs(id=TABS, value=start_tab, className="tabs", mobile_breakpoint=0, children=[

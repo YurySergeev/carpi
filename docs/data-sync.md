@@ -30,11 +30,29 @@ interest. Left out:
 - drives recorded while **Publish new drives** was off on the phone page (`"publish": false` in
   their `.json`). They're still backed up to `carpi-data`.
 - identical copies, and drives under 10 rows.
-- **every GPS track** (`gps/<day>/track-HHMMSS.csv`, written when the GPS is plugged in). Tracks
-  are the only files with positions. They're backed up to `carpi-data`, which is private, and stop
-  there: `publish.py` copies drives and their points of interest only, the drive CSV never has a
+- **every GPS track as it is** (`gps/<day>/track-HHMMSS.csv`, written when the GPS is plugged in).
+  Tracks are the only files with positions. They're backed up to `carpi-data`, which is private, and
+  stop there: `publish.py` copies drives and their points of interest, the drive CSV never has a
   position column, and the safety check fails a publish if a position shows up anywhere but a track.
-  The analyzer on your own PC draws them (Route map tab); the public one has no such tab.
+  The analyzer on your own PC draws them in full (Route map tab).
+
+**The public route map** (once `deploy/route_setup.py` has set it up) is behind a password, printed on
+Yury's resume, so it's treated as public. It only gets what `deploy/share_tracks.py` lets through:
+
+- the map is cut into fixed squares a little over a mile wide; around the first and last minute of
+  every track (published or not), that square and two rings around it are hidden for every drive,
+  so nothing within 2 miles or more of where any drive starts or ends shows. The hidden area follows
+  the grid, not the house, so its edges don't point at it;
+- only published drives at least 3 days old, cut into pieces where they enter hidden squares;
+- in the published drive files, the columns that record direction or height (GPS heading and
+  altitude, yaw rate, sideways and peak g, the motion sensor's raw readings) are blanked wherever the
+  map is hidden (without a track: the first and last 4 miles), so the turns can't be replayed to
+  rebuild a hidden stretch. Speed, rpm and the rest stay. Your PC and `carpi-data` keep everything;
+- those pieces travel as `tracks.enc`, encrypted (AES-GCM) with `CARPI_TRACK_KEY`, a secret of
+  `carpi-data` that Render also has. Without the key there's no `tracks.enc` and no route map.
+
+Every successful login sends a phone alert through ntfy: the browser and the site the visitor came
+from, never their address. Five wrong passwords from one address mean a 10-minute wait.
 
 **Hiding a drive that's already public:** on GitHub, open the drive's `.json` in `carpi-data`, add
 `"publish": false`, and commit. The Action republishes without it within a few minutes. Each publish
@@ -172,6 +190,12 @@ interest, `poi/<the drive's name>.json` (`carpi_poi.py`), and GPS tracks,
 that could hold a position (`lat`, `lon`, `latitude`, `location`…) in a drive CSV, or such a key in
 a point of interest, fails the check. Fix or delete the file on
 GitHub; the commit reruns the Action. **Actions → Publish analyzer → Run workflow** reruns it by hand.
+
+**Setting up the route map** (PowerShell on the PC, once): `python deploy/route_setup.py`. It asks for
+the password, stores a new track key as the `CARPI_TRACK_KEY` secret of `carpi-data` (with `gh`),
+writes `deploy/build/render.env` and shows the ntfy topic to subscribe to. In Render: the service →
+**Environment → Add from .env**, paste the file, Save, then delete the file. Run **Actions → Publish
+analyzer** on `carpi-data` (or wait for the next upload). `--password-only` changes just the password.
 
 **Replacing a key.** The Pi's: delete `~/.ssh/carpi_data` and `~/.ssh/carpi_data.pub` on the Pi, run
 `--keygen` again, and swap the deploy key on `carpi-data`. The Action's: repeat step 5, then delete

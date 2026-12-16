@@ -94,7 +94,7 @@ Some values, like oil temperature, aren't in standard OBD-II on this car. `Engin
 | Path | Written by | What |
 | --- | --- | --- |
 | `~/carpi/logs/YYYY-MM-DD/drive-HHMMSS.csv` + `.json` | logger | the drives ([data-format.md](data-format.md)) |
-| `~/carpi/logs/gps/YYYY-MM-DD/track-HHMMSS.csv` | logger | a drive's GPS positions, once a second (private: never published) |
+| `~/carpi/logs/gps/YYYY-MM-DD/track-HHMMSS.csv` | logger | a drive's GPS positions, once a second (private: only trimmed, encrypted pieces reach the password-protected public route map) |
 | `~/carpi/logs/poi/YYYY-MM-DD/drive-HHMMSS.json` | Bluetooth service | a drive's points of interest (`carpi_poi.py`) |
 | `~/carpi/tag.txt` | phone or you | one word copied into each new drive's metadata |
 | `~/carpi/active_preset.json` | phone | the preset in use (none = the built-in default) |

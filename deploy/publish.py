@@ -14,19 +14,29 @@ recorded with publishing switched off on the phone page left out: "publish": fal
 Use --exclude "*2026-09-25*" (repeatable) to leave drives out, --include to keep only matches.
 --logs DIR (repeatable) reads drives from DIR instead of logs/ and data/: the carpi-data workflow
 uses it on its checkout.
+
+GPS tracks never travel as they are. With CARPI_TRACK_KEY set (a GitHub secret of carpi-data, the
+same key as in Render's settings), the visible parts of the eligible tracks (deploy/share_tracks.py:
+hidden squares around every start and end, drives at least 3 days old) go into tracks.enc, encrypted
+(carpi_app/sealed.py), for the password-protected route map. Without the key there's no route map.
+Either way the published drive files have their direction columns blanked where the map is hidden.
 """
 import argparse
 import fnmatch
 import json
+import os
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+import share_tracks  # noqa: E402
 
 BUILD = HERE / "build" / "site"
 REMOTE_FILE = HERE / "build" / ".remote"
@@ -55,9 +65,19 @@ def private(meta_path):
     return isinstance(meta, dict) and meta.get("publish") is False
 
 
-def build(include, exclude, dirs=None):
+def drive_day(info, rel):
+    """The drive's date, for the 3-day delay: its start, else the folder it's in; None if neither reads."""
+    for text in (info.start, rel.parts[0] if rel.parts else ""):
+        try:
+            return date.fromisoformat(str(text)[:10])
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def build(include, exclude, dirs=None, today=None):
     from carpi_app import config
-    from carpi_app.data import Store, poi_file
+    from carpi_app.data import Store, poi_file, track_file
 
     BUILD.mkdir(parents=True, exist_ok=True)
     for child in BUILD.iterdir():            # keep .git so the Render repo history survives rebuilds
@@ -67,6 +87,10 @@ def build(include, exclude, dirs=None):
     shutil.copytree(ROOT / "carpi_app", BUILD / "carpi_app", ignore=SKIP)
 
     store = Store(dirs or config.LOG_DIRS)
+    today = today or date.today()
+    # every track counts for the hidden squares, published or not
+    squares = share_tracks.hidden_squares(share_tracks.read_track(t) for t in share_tracks.find_tracks(store.dirs))
+    shared, blanked = {}, 0
     n, size, hidden = 0, 0, 0
     for info in store.drives.values():
         rel = drive_dest(info.path, store.dirs)
@@ -80,8 +104,19 @@ def build(include, exclude, dirs=None):
             hidden += 1
             continue
         dst = BUILD / "drives" / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(info.path, dst)
+        track = track_file(info.path)
+        rows = share_tracks.read_track(track) if track else []
+        pieces = share_tracks.segments(rows, squares) if rows else []
+        if rows:
+            visible = share_tracks.spans(pieces)
+        elif share_tracks.telltale(info.path):
+            visible = share_tracks.distance_spans(*share_tracks.csv_speed(info.path))
+        else:
+            visible = []
+        blanked += share_tracks.blank_csv(info.path, dst, visible)     # a plain copy if nothing to blank
+        day = drive_day(info, rel)
+        if pieces and day and share_tracks.eligible(day, today):
+            shared[rel.with_suffix("").as_posix()] = pieces
         if side.exists():
             shutil.copy2(side, dst.with_suffix(".json"))
         poi = poi_file(info.path)                  # its points of interest (carpi_poi.py)
@@ -93,6 +128,13 @@ def build(include, exclude, dirs=None):
         size += dst.stat().st_size
     note = f"; left out {hidden} private drive(s)" if hidden else ""
     print(f"Built {BUILD}  ({n} drives, {size / 1e6:.1f} MB of logs{note})")
+    if blanked:
+        print(f"Blanked direction columns in {blanked:,} rows near starts and ends")
+    key = os.environ.get("CARPI_TRACK_KEY", "")
+    if key:
+        from carpi_app import sealed
+        (BUILD / "tracks.enc").write_bytes(sealed.seal({"version": 1, "drives": shared}, key))
+        print(f"Route map: {len(shared)} drive track(s), trimmed and encrypted")
     return n
 
 

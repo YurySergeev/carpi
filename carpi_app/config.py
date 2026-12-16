@@ -11,12 +11,21 @@ ROOT = Path(__file__).resolve().parent.parent          # the CarPi repo
 #   CARPI_LOGS    folders to scan, separated by ; or :     CARPI_CACHE   where summaries are cached
 #   CARPI_PUBLIC  1 = read-only public mode (no rescan button, no local paths shown)
 #   CARPI_ABOUT   a line of intro text shown at the top of the sidebar in public mode
+# The public route map (password on Yury's resume; deploy/route_setup.py makes these for Render):
+#   CARPI_TRACK_KEY       opens tracks.enc, the trimmed tracks deploy/publish.py sealed (sealed.py)
+#   CARPI_ROUTE_PASSWORD  the password, salted and hashed (route_login.py)
+#   CARPI_NTFY            https://ntfy.sh/<topic>: a phone alert on every login (empty: none)
+#   CARPI_SHARED_TRACKS   where tracks.enc is (default: next to carpi_app/)
 _env_logs = os.environ.get("CARPI_LOGS")
 LOG_DIRS = ([Path(p) for p in _env_logs.replace(";", os.pathsep).split(os.pathsep) if p]
             if _env_logs else [ROOT / "logs", ROOT / "data"])  # searched recursively for drive-*.csv
 CACHE_DIR = Path(os.environ.get("CARPI_CACHE") or ROOT / "carpi_app" / ".cache")   # per-drive summaries
 PUBLIC = os.environ.get("CARPI_PUBLIC", "") not in ("", "0", "false", "False")
 ABOUT = os.environ.get("CARPI_ABOUT", "")
+TRACK_KEY = os.environ.get("CARPI_TRACK_KEY", "")
+ROUTE_PASSWORD = os.environ.get("CARPI_ROUTE_PASSWORD", "")
+NTFY = os.environ.get("CARPI_NTFY", "")
+SHARED_TRACKS = Path(os.environ.get("CARPI_SHARED_TRACKS") or ROOT / "tracks.enc")
 
 MAX_SCATTER_POINTS = 150_000   # scatter is randomly thinned above this (seeded, so it is stable)
 if PUBLIC:                     # small hosted box (Render free: 0.1 CPU, 512 MB)

@@ -2,16 +2,19 @@
 the GPS is plugged in), coloured by any channel, with the points of interest pinned. Click the route or a
 pin to open that moment in the time series.
 
-Only in the analyzer on your own PC: the public app leaves this tab out (local_only),
-Store.track() returns nothing there, and deploy/publish.py never copies a track."""
+On your PC: every track, no password. In the public app the tab appears only once deploy/route_setup.py
+has set it up: behind a password (printed on Yury's resume, so treat it as public), showing only the trimmed
+pieces deploy/publish.py sealed (no positions within 2+ miles of any start or end, drives at least 3 days
+old), and every successful login sends Yury a phone alert (route_login.py)."""
 import math
 
+import flask
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Input, Output, dcc, html, no_update
+from dash import Input, Output, State, dcc, html, no_update
 
-from .. import channels, config
+from .. import channels, config, route_login
 from . import G_DRIVES, JUMP, TABS, View, control, empty_fig, lazy_callback, register
 from ._plot import short_label
 from .points import KINDS
@@ -20,6 +23,20 @@ NO_TRACKS = ("No GPS tracks for these drives. The logger writes one (logs/gps/<d
              "on every drive while the GPS has a fix.")
 TILES_NOTE = ("Street-map tiles come from openstreetmap.org: your browser asks it for the area on screen. "
               "Pick “Plain” to draw the route on its own, with nothing sent anywhere.")
+LOCAL_HINT = ("Each drive's route from its GPS track, which stays on this PC (logs/gps/; the public analyzer only "
+              "gets trimmed pieces, behind a password). Coloured by the channel you pick; big dots are points of "
+              "interest. Click to open that moment in the time series.")
+PUBLIC_HINT = ("Where CarPi has been, from its GPS. To keep home and other places private, nothing within 2 "
+               "miles or more of where any drive starts or ends is shown, and only drives at least 3 days old. "
+               "Coloured by the channel you pick; big dots are points of interest. Click to open that moment in "
+               "the time series.")
+LOGIN_HINT = "The route map is password-protected. You'll find the password on Yury's resume."
+LOGIN_FIRST = "Enter the password above to see the routes."
+PUBLIC_NO_TRACKS = ("No shared route for these drives: only drives at least 3 days old with a GPS track have one. "
+                    "Try “All” in the sidebar.")
+WRONG = "That's not the password."
+TOO_MANY = "Too many tries: wait 10 minutes and try again."
+LIMITER = route_login.Limiter()
 JOIN_TOLERANCE_S = 2.0
 COLORS = ["#2a78d6", "#c2410c", "#15803d", "#7c3aed", "#b45309", "#0f766e"]
 
@@ -52,8 +69,8 @@ def pins(track, doc):
         k = int(np.clip(np.searchsorted(t, t0), 0, len(t) - 1))
         if k and abs(t[k - 1] - t0) < abs(t[k] - t0):
             k -= 1
-        if abs(t[k] - t0) > 10:
-            continue                            # the GPS had no fix then
+        if abs(t[k] - t0) > 10 or not np.isfinite(track["lat"].iat[k]):
+            continue                            # the GPS had no fix then, or that part isn't shown
         out.append((track["lat"].iat[k], track["lon"].iat[k], p))
     return out
 
@@ -108,17 +125,52 @@ def figure(drives, color, plain):
     return fig
 
 
+def logged_in(sess):
+    """On your PC there's no login; in the public app, this browser has entered the password."""
+    return not config.PUBLIC or bool(sess.get("route"))
+
+
+def attempt(password, referrer, sess, headers, remote, host, limiter=LIMITER, stored=None, ntfy=None,
+            alert=route_login.send_alert):
+    """One login try: (ok, message). Right: marks the session and alerts Yury (browser and where the
+    visitor came from; never their address). Wrong: counts toward the try limit, no alert."""
+    stored = config.ROUTE_PASSWORD if stored is None else stored
+    ntfy = config.NTFY if ntfy is None else ntfy
+    addr = route_login.client_address(headers, remote)
+    if limiter.blocked(addr):
+        return False, TOO_MANY
+    if not password:
+        return False, ""
+    if not route_login.check_password(password, stored):
+        limiter.fail(addr)
+        return False, WRONG
+    sess["route"] = True
+    alert(ntfy, route_login.alert_text(headers.get("User-Agent", ""), referrer, host))
+    return True, ""
+
+
 @register
 class MapView(View):
     id, label, order = "route", "Route map", 39
-    local_only = True                  # positions never reach the public app
+
+    def available(self, store):
+        if not config.PUBLIC:
+            return True
+        return bool(config.ROUTE_PASSWORD) and store is not None and bool(store.shared_tracks())
 
     def layout(self, store):
         cols = store.columns()
-        return html.Div([
-            html.Div("Each drive's route from its GPS track, which stays on this PC (logs/gps/; never in the "
-                     "public analyzer or viewer). Coloured by the channel you pick; big dots are points of "
-                     "interest. Click to open that moment in the time series.", className="ctl-hint"),
+        login = [html.Div([
+            html.Div(LOGIN_HINT, className="ctl-hint"),
+            html.Div([
+                dcc.Input(id="route-pass", type="password", placeholder="Password", autoComplete="off",
+                          n_submit=0, style={"width": "220px"}),
+                html.Button("Show the routes", id="route-go", className="btn"),
+            ], className="toolbar"),
+            html.Div(id="route-login-msg", className="err-inline"),
+        ], id="route-login-box")] if config.PUBLIC else []
+        body = html.Div([
+            html.Div(PUBLIC_HINT if config.PUBLIC else LOCAL_HINT, className="ctl-hint"),
             html.Div([
                 control("Colour by", dcc.Dropdown(id="route-color", options=channels.options(cols), clearable=False,
                                                   value="speed_kph" if "speed_kph" in cols else None), "300px"),
@@ -127,12 +179,35 @@ class MapView(View):
             ], className="toolbar"),
             html.Div(id="route-note", className="info"),
             dcc.Graph(id="route-graph", style={"height": "72vh"}, config={"scrollZoom": True}),
-        ])
+        ], id="route-body", style={"display": "none"} if config.PUBLIC else {})
+        return html.Div([dcc.Store(id="route-auth"), dcc.Store(id="route-ref"), *login, body])
 
     def callbacks(self, app, store):
+        if config.PUBLIC:
+            app.clientside_callback("function(_) { return document.referrer || ''; }",
+                                    Output("route-ref", "data"), Input("route-ref", "id"))
+
+            @app.callback(Output("route-auth", "data"), Output("route-login-msg", "children"),
+                          Output("route-pass", "value"), Input("route-go", "n_clicks"),
+                          Input("route-pass", "n_submit"), State("route-pass", "value"), State("route-ref", "data"),
+                          prevent_initial_call=True)
+            def login(_clicks, _enter, password, referrer):
+                req = flask.request
+                ok, msg = attempt(password, referrer, flask.session, req.headers, req.remote_addr, req.host)
+                return ok, msg, ""
+
+            @app.callback(Output("route-login-box", "style"), Output("route-body", "style"),
+                          Input("route-auth", "data"), Input(TABS, "value"))
+            def show(_auth, _tab):
+                ok = logged_in(flask.session)
+                return ({"display": "none"} if ok else {}), ({} if ok else {"display": "none"})
+
         @lazy_callback(app, self.id, Output("route-graph", "figure"), Output("route-note", "children"),
-                       Input(G_DRIVES, "value"), Input("route-color", "value"), Input("route-bg", "value"))
-        def draw(ids, color, bg):
+                       Input(G_DRIVES, "value"), Input("route-color", "value"), Input("route-bg", "value"),
+                       Input("route-auth", "data"))
+        def draw(ids, color, bg, _auth):
+            if not logged_in(flask.session):
+                return empty_fig(LOGIN_FIRST), ""
             drives = []
             for did in ids or []:
                 track = store.track(did) if did in store.drives else None
@@ -140,7 +215,7 @@ class MapView(View):
                     continue
                 drives.append((did, short_label(store, did), joined(track, store.frame(did), color), store.poi(did)))
             if not drives:
-                return empty_fig(NO_TRACKS), ""
+                return empty_fig(PUBLIC_NO_TRACKS if config.PUBLIC else NO_TRACKS), ""
             missing = len(ids) - len(drives)
             note = " ".join(x for x in (TILES_NOTE if bg == "osm" else "",
                                         f"{missing} of the selected drives have no track." if missing else "") if x)

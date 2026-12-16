@@ -91,7 +91,8 @@ def poi_file(csv_path):
 def track_file(csv_path):
     """A drive's private GPS track (the logger writes <logs>/gps/<day>/track-HHMMSS.csv for
     <logs>/<day>/drive-HHMMSS.csv), looked for up to two folders up; None if there's none.
-    Only the analyzer on this PC reads it: deploy/publish.py never copies tracks."""
+    Only the analyzer on this PC reads it: deploy/publish.py never copies tracks as they are (the public
+    app gets trimmed, encrypted pieces instead: Store.shared_tracks)."""
     p = Path(csv_path)
     name = p.name.replace("drive-", "track-", 1)
     if name == p.name:
@@ -101,6 +102,16 @@ def track_file(csv_path):
         if candidate.is_file():
             return candidate
     return None
+
+
+def _pieces_frame(pieces):
+    """[[[t, lat, lon], ...], ...] -> a track DataFrame with a NaN position between pieces."""
+    rows = []
+    for k, piece in enumerate(pieces or []):
+        if k and rows and piece:
+            rows.append([(rows[-1][0] + piece[0][0]) / 2, np.nan, np.nan])
+        rows.extend([float(t), float(la), float(lo)] for t, la, lo in piece)
+    return pd.DataFrame(rows, columns=["elapsed_s", "lat", "lon"]) if rows else None
 
 
 def fingerprint(path):
@@ -130,6 +141,7 @@ class Store:
         self._cache_file = config.CACHE_DIR / "index.json"
         self._poi = {}                       # poi file -> ((mtime_ns, size), document)
         self._tracks = {}                    # track file -> ((mtime_ns, size), DataFrame)
+        self._shared = None                  # public app: drive id -> visible pieces (tracks.enc)
         self.refresh()
 
     # ---- discovery + summaries
@@ -219,11 +231,28 @@ class Store:
         return doc
 
     # ---- frames
+    def shared_tracks(self):
+        """Public app: {drive id: [[[t, lat, lon], ...], ...]}, the visible pieces of the tracks
+        deploy/publish.py trimmed and sealed into tracks.enc; {} when it's missing or won't open."""
+        with self._lock:
+            if self._shared is None:
+                self._shared = {}
+                if config.TRACK_KEY and config.SHARED_TRACKS.is_file():
+                    from . import sealed
+                    try:
+                        doc = sealed.unseal(config.SHARED_TRACKS.read_bytes(), config.TRACK_KEY)
+                        drives = doc.get("drives") if isinstance(doc, dict) else None
+                        self._shared = drives if isinstance(drives, dict) else {}
+                    except (OSError, ValueError, ImportError) as e:
+                        print(f"Route map off: {e}", flush=True)
+            return self._shared
+
     def track(self, drive_id):
         """The drive's GPS track (elapsed_s, lat, lon, alt_m, kph, ...) as a DataFrame, or None.
-        Always None in the public app: positions stay on this PC."""
+        In the public app: only the shared pieces (shared_tracks), with an empty row between pieces
+        so the route's line breaks there; never the private gps/ files."""
         if config.PUBLIC:
-            return None
+            return _pieces_frame(self.shared_tracks().get(drive_id))
         info = self.drives.get(drive_id)
         f = track_file(info.path) if info else None
         if f is None:

@@ -41,7 +41,12 @@ class View:
     id = "view"
     label = "View"
     order = 100
-    local_only = False         # True: left out of the public app (config.PUBLIC), e.g. the route map
+    local_only = False         # True: left out of the public app (config.PUBLIC)
+
+    def available(self, store):
+        """Whether this app shows the tab (store: the app's Store)."""
+        from .. import config
+        return not (config.PUBLIC and self.local_only)
 
     def layout(self, store):
         raise NotImplementedError
@@ -85,14 +90,14 @@ def lazy_callback(app, view_id, *deps, **kw):
     return deco
 
 
-def active_views():
-    """The views this app shows: all of them on your PC, the public ones in the hosted app."""
-    from .. import config
-    return [v for v in VIEWS if not (config.PUBLIC and v.local_only)]
+def active_views(store=None):
+    """The views this app shows: all of them on your PC; in the hosted app, the ones that say so
+    (the route map only once its shared tracks and password are set up)."""
+    return [v for v in VIEWS if v.available(store)]
 
 
-def sig_stores():
-    return [dcc.Store(id=f"{v.id}-sig") for v in active_views()]
+def sig_stores(views):
+    return [dcc.Store(id=f"{v.id}-sig") for v in views]
 
 
 # ---- small shared helpers
