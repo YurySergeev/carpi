@@ -50,7 +50,7 @@ def test_readers_return_none_when_a_file_is_missing_or_garbled(tmp_path):
 
 @linux_paths
 def test_the_phone_card_uses_the_same_reader(tmp_path):
-    root = _fake_root(tmp_path, throttled="50000", temp="40000", uptime="99.0 1.0")
+    root = _fake_root(tmp_path, throttled="10000", temp="40000", uptime="99.0 1.0")
     s = cs.Sampler(root=root, can="can-missing", disk=tmp_path)
     s.sample()
     assert s.system["throttle"] == {"now": [], "since_boot": ["under-voltage"]}
