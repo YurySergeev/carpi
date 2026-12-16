@@ -47,6 +47,8 @@ const state = {
   site: null,          // drives.json
   all: null,           // all.json: the story from every drive; null = the curated drives tell it
   cache: new Map(),    // id -> per-drive json, once it has loaded
+  pull: 0,             // the dyno pull shown (index into the drive's pulls) ...
+  pullFor: null,       // ... and the drive it belongs to
   pending: new Map(),  // id -> its request, so the story and the explorer fetch a drive once
   driveId: null,
   signals: [...DEFAULT_SIGNALS],
@@ -657,6 +659,91 @@ function renderChecks(meta) {
   $("checks-list").replaceChildren(...meta.checks.map(checkItem));
 }
 
+// ---------- explorer: virtual dyno ----------
+
+const ORDINAL = ["", "1st", "2nd", "3rd", "4th", "5th", "6th"];
+const pullName = (p) => `${ORDINAL[p.gear]} gear, ${num(p.rpm[0])}–${num(p.rpm.at(-1))} rpm`;
+
+// The drive's full-throttle pulls (carpi_app/dyno.py): a chip per pull when there are several, and
+// engine power and torque against rpm for the chosen one. Hidden for a drive without a pull (and on
+// a cached older page without the block, or an older drive file without "dyno").
+function renderDyno(drive) {
+  const block = $("dyno-block");
+  if (!block) return;
+  const pulls = drive.dyno?.pulls ?? [];
+  block.hidden = !pulls.length;
+  if (!pulls.length) return;
+  // the widest rpm range first: the most complete curve
+  const order = pulls.map((p, i) => i).sort((a, b) =>
+    (pulls[b].rpm.at(-1) - pulls[b].rpm[0]) - (pulls[a].rpm.at(-1) - pulls[a].rpm[0]));
+  if (state.pullFor !== state.driveId || !order.includes(state.pull)) {   // a new drive: its widest pull
+    state.pull = order[0];
+    state.pullFor = state.driveId;
+  }
+  $("dyno-pulls").replaceChildren(...(pulls.length > 1 ? order.map((i) => {
+    const chip = el("button", { class: "chip", type: "button", "aria-pressed": String(i === state.pull), text: pullName(pulls[i]) });
+    chip.addEventListener("click", () => { state.pull = i; renderDyno(drive); });
+    return chip;
+  }) : []));
+  const p = pulls[state.pull];
+  $("dyno-caption").textContent = `Full throttle in ${pullName(p)}: about ${num(p.peak_hp[0])} hp at ` +
+    `${num(p.peak_hp[1])} rpm and ${num(p.peak_tq[0])} lb-ft at ${num(p.peak_tq[1])} rpm at the crank, ` +
+    `in ${num(p.air_c)} °C air (standard-weather factor ×${num(p.sae, 2)}).`;
+  $("dyno-note").textContent = drive.dyno.note;
+  const svg = $("dyno-plot");
+  if (!svg.dataset.watched) {   // redraw on width changes
+    svg.dataset.watched = "1";
+    let width = 0;
+    new ResizeObserver(() => {
+      if (svg.clientWidth === width) return;
+      width = svg.clientWidth;
+      const d = currentDrive();
+      if (d?.dyno?.pulls?.length) drawDyno(svg, d.dyno.pulls[state.pull] ?? d.dyno.pulls[0]);
+    }).observe(svg);
+  }
+  drawDyno(svg, p);
+}
+
+function drawDyno(svg, p) {
+  const W = svg.clientWidth || 640;
+  const H = W < 640 ? 220 : 300;
+  const pad = { top: 12, right: 12, bottom: 30, left: 44 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+  const all = [...p.hp, ...p.tq];
+  const { ticks, digits } = niceTicks(0, Math.max(...all));
+  const x0 = Math.floor(p.rpm[0] / 500) * 500;
+  const x1 = Math.ceil(p.rpm.at(-1) / 500) * 500;
+  const x = (r) => pad.left + ((r - x0) / (x1 - x0)) * plotW;
+  const y = (v) => pad.top + ((ticks.at(-1) - v) / ticks.at(-1)) * plotH;
+  const nodes = [];
+  for (const v of ticks) {
+    nodes.push(svgEl("line", { class: "grid", x1: pad.left, x2: W - pad.right, y1: y(v), y2: y(v) }));
+    nodes.push(svgEl("text", { class: "tick", x: pad.left - 6, y: y(v) + 4, "text-anchor": "end" }, num(v, digits)));
+  }
+  const step = (x1 - x0) / 500 > 8 ? 1000 : 500;
+  for (let r = Math.ceil(x0 / step) * step; r <= x1; r += step) {
+    nodes.push(svgEl("text", { class: "tick", x: x(r), y: H - 10, "text-anchor": "middle" }, num(r)));
+  }
+  for (const [key, cls, label] of [["tq", "line line--tq", "lb-ft"], ["hp", "line line--hp", "hp"]]) {
+    const pts = p.rpm.map((r, i) => `${x(r).toFixed(1)},${y(p[key][i]).toFixed(1)}`).join(" ");
+    nodes.push(svgEl("polyline", { class: cls, points: pts }));
+    const peak = p[key === "hp" ? "peak_hp" : "peak_tq"];
+    const dot = svgEl("circle", { class: `peak peak--${key}`, cx: x(peak[1]).toFixed(1), cy: y(peak[0]).toFixed(1), r: 3.5 });
+    dot.append(svgEl("title", {}, `${num(peak[0])} ${label} at ${num(peak[1])} rpm`));
+    nodes.push(dot);
+    // labelled at the peak: torque above its dot, power below (below 5,252 rpm torque's curve is the higher)
+    const px = Math.min(Math.max(x(peak[1]), pad.left + 40), W - pad.right - 40);
+    nodes.push(svgEl("text", { class: `end-label end-label--${key}`, x: px, "text-anchor": "middle",
+      y: y(peak[0]) + (key === "tq" ? -10 : 20) }, `${num(peak[0])} ${label}`));
+  }
+  svg.setAttribute("aria-label", `Estimated engine power and torque, ${pullName(p)}: peak ${num(p.peak_hp[0])} hp ` +
+    `at ${num(p.peak_hp[1])} rpm and ${num(p.peak_tq[0])} lb-ft at ${num(p.peak_tq[1])} rpm.`);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("height", H);
+  svg.replaceChildren(...nodes);
+}
+
 // ---------- wiring ----------
 
 // Created here rather than in index.html, so a cached older page still works with this script.
@@ -695,6 +782,7 @@ async function selectDrive(id, updateHash) {
   renderDriveStats(meta, drive);
   renderTrace(drive);
   renderBands(drive);
+  renderDyno(drive);
   renderChecks(meta);
 }
 

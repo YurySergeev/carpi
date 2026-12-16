@@ -86,8 +86,11 @@ def test_build_writes_index_drive_json_and_web(tmp_path):
     for drive_id in PRE_PCV:
         assert (out / "data" / f"{drive_id}.json").exists()
     drive = json.loads((out / "data" / "2026-09-25-baseline.json").read_text(encoding="utf-8"))
-    assert set(drive) == {"trace", "bands"}
+    assert set(drive) == {"trace", "bands", "dyno"}
     assert set(drive["bands"]) == {"steady", "all"}
+    assert drive["dyno"]["pulls"] == [] and "3,650 lb" in drive["dyno"]["note"]
+    pull = json.loads((out / "data" / "2026-11-02-second-pull.json").read_text(encoding="utf-8"))
+    assert [p["gear"] for p in pull["dyno"]["pulls"]] == [2]       # 2nd gear, 1,900-3,800 rpm
     story = json.loads((out / "data" / "all.json").read_text(encoding="utf-8"))
     assert set(story) == {"totals", "groups", "points", "checks", "health"}
     assert (story["totals"]["drives"], story["totals"]["skipped"]) == (len(PRE_PCV), 0)   # the curated drives

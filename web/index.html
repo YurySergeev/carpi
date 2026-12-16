@@ -244,6 +244,15 @@
             <div class="bands" id="bands"></div>
           </div>
 
+          <div class="block" id="dyno-block" hidden>
+            <h3 class="block-title" id="dyno-h">Virtual dyno</h3>
+            <p class="caption" id="dyno-caption"></p>
+            <div class="signals" id="dyno-pulls" role="group" aria-label="Pulls in this drive"></div>
+            <!-- app.js draws engine power and torque against rpm here, from the drive's JSON -->
+            <svg class="dyno-plot" id="dyno-plot" role="img" focusable="false"></svg>
+            <p class="note dyno-note" id="dyno-note"></p>
+          </div>
+
           <div class="block">
             <h3 class="block-title" id="drive-checks-h">Sensor checks for this drive</h3>
             <ul class="checks" id="checks-list" aria-labelledby="drive-checks-h"></ul>

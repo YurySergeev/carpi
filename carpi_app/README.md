@@ -1,7 +1,7 @@
 # CarPi Analyzer
 
 A local app for exploring drive logs interactively: stacked time series with a shared crosshair,
-X-vs-Y scatter, multi-drive comparison, health trends, and ECU-style 3-axis maps. It runs on your machine and
+X-vs-Y scatter, multi-drive comparison, health trends, a virtual dyno, and ECU-style 3-axis maps. It runs on your machine and
 reads the CSVs straight from `logs/` and `data/`. Nothing is uploaded.
 
 ## Run it
@@ -30,6 +30,7 @@ Identical copies of a file in two folders are only listed once.
 | **X vs Y** | Any channel against any other across all selected drives, coloured by drive, tag or a third channel. Turn on *Density* for big selections and *Binned median line* to compare trends. **Click a point to jump to that moment in the time series.** |
 | **Compare drives** | *Trend per drive* (e.g. median idle trim per drive over time, coloured by tag), *Distribution per drive* (box plots), *Histogram per tag* (baseline vs post-repair), *Overlay traces*. |
 | **Health** | Every drive, one number each: cold-start warm-up time, charging voltage, idle fuel trim, rear O2 trim (catalyst) and misfires. The grey band is where most drives fell before the latest 5 (the car's own normal), and a verdict says whether the latest 5 have moved more than drive-to-drive scatter explains. Ignores the sidebar's drive picks. Click a point to open that drive. The math is `health.py`, shared with the public viewer. |
+| **Dyno** | Estimated engine hp and lb-ft against rpm for every full-throttle pull in the selected drives (2+ s in one gear across 1,500+ rpm; in D the gearbox upshifts too early, so use S or the paddles). Colour by tag to compare before and after. The assumptions (weight, drag, drivetrain loss, SAE J1349 weather correction) are listed on the tab and in `dyno.py`. Click a curve to open the pull. |
 | **3-axis map** | Bins X and Y like an ECU table (e.g. rpm × load) and shows mean, median, max, p95 or count of Z in each cell, as a table or a 3D surface. Pick **Tag A and Tag B** to get an A − B difference map (e.g. timing after the tune minus baseline). |
 
 ## Extending it
@@ -51,6 +52,9 @@ your tab open the time series at that moment, write `{"drive": id, "t0": seconds
 Tests: `python -m pytest carpi_app/tests -q`
 
 ## Notes specific to this car
+
+- The `gear` channel comes from rpm per km/h, matched to this car's measured ratios (`GEARS` in `dyno.py`:
+  6th 19.0 … 2nd 73.5). Use it in queries, e.g. `gear == 3 and pedal_pct >= 45`.
 
 - The pedal PID reads about 14.5% at rest and only about 60% at the floor, so "hard throttle" means pedal ≥ 45% and throttle ≥ 75%.
   The values are `HARD_PEDAL` / `HARD_THROTTLE` in `events.py`.

@@ -4,7 +4,7 @@ build_site.py - build the drive viewer into _site/ for GitHub Pages.
 
 Reads the curated drive list in data/drives.toml, analyzes each CSV, and writes
   _site/data/drives.json   every drive's title, summary and sensor checks (+ "upcoming")
-  _site/data/<id>.json     one drive's 1-second trace and fuel-trim bands
+  _site/data/<id>.json     one drive's 1-second trace, fuel-trim bands and dyno pulls
   _site/data/all.json      the story from every drive: totals, pooled fuel trim,
                            idle trim by date, check tallies
 next to a copy of web/. Exits non-zero with a clear message on any bad input, so
@@ -128,7 +128,8 @@ def build(manifest, web_dir, out_dir, all_drives=None):
             "summary": result["summary"], "checks": result["checks"],
         })
         _write_json(out_dir / "data" / f"{d['id']}.json",
-                    {"trace": result["trace"], "bands": result["bands"]})
+                    {"trace": result["trace"], "bands": result["bands"],
+                     "dyno": {"pulls": result["dyno"], "note": ca.dyno.ASSUMPTIONS}})
     _write_json(out_dir / "data" / "drives.json",
                 {"drives": index, "upcoming": doc.get("upcoming", "")})
     _write_json(out_dir / "data" / "all.json", story)

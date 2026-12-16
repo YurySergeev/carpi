@@ -84,3 +84,8 @@ input.num { width: 100%; border: 1px solid #ccc; border-radius: 4px; padding: 7p
 .health-verdicts li { margin: 2px 0; }
 .health-verdicts .flag-higher, .health-verdicts .flag-lower { color: var(--warn, #b26b00); font-weight: 600; }
 .health-verdicts .flag-none { color: var(--muted); }
+
+/* Dyno tab */
+.dyno-table { border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+.dyno-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 3px 14px 3px 0; }
+.dyno-table td { padding: 3px 14px 3px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }

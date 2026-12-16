@@ -94,6 +94,12 @@ def _(df):
     return (_c(df, "rpm") / spd).where(spd > 8)
 
 
+@derived("gear", "Gear (from rpm per km/h)", "", 1)
+def _(df):
+    from .dyno import gear_series          # dyno imports events, which needs nothing from here
+    return gear_series(df)
+
+
 @derived("accel_g", "Longitudinal accel", "g", 0.05)
 def _(df):
     v = (_c(df, "speed_kph") / 3.6).rolling(7, center=True, min_periods=3).mean()

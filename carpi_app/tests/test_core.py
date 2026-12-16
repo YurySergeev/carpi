@@ -144,3 +144,31 @@ def test_the_health_figure_has_a_row_per_metric_and_a_verdict_each():
     assert sum(t.showlegend for t in fig.data) == 2
     assert "%H" not in "".join(t.hovertemplate for t in fig.data)     # dates only
     assert build([])[1] == []
+
+
+def test_the_dyno_figure_pairs_power_and_torque_per_pull():
+    from carpi_app.views.dyno import NO_PULLS, build
+    pull = {"gear": 2, "t0": 976.0, "t1": 978.9, "rpm": [2000, 2100, 2200], "hp": [100.0, 110.0, 120.0],
+            "tq": [262.6, 275.1, 286.4], "peak_hp": [120.0, 2200], "peak_tq": [286.4, 2200],
+            "air_c": 20.0, "baro_kpa": 98.0, "sae": 1.02}
+    fig, table, meta = build([("d1", "Nov 02", "baseline", pull), ("d2", "Dec 20", "post-pcv", pull)], "tag")
+    assert len(fig.data) == 4 and meta[0] == ["d1", 976.0, 978.9] and meta[3][0] == "d2"
+    assert fig.data[0].line.color == fig.data[1].line.color != fig.data[2].line.color     # by tag
+    assert table[0]["pull"] == "Nov 02 · 2nd gear · 2,000–2,200 rpm" and table[0]["hp"] == "120 hp @ 2,200"
+    fig, table, meta = build([], "pull")
+    assert table == [] and meta == [] and fig.layout.annotations[0].text == NO_PULLS
+
+
+def test_drive_summaries_carry_pulls(tmp_path, monkeypatch):
+    """A synthetic 2nd-gear pull in a CSV comes back from the summary (and its cache) as one curve."""
+    monkeypatch.setattr("carpi_app.config.CACHE_DIR", tmp_path / ".cache")
+    from carpi_app.tests.test_dyno import simulate
+    df = simulate(gear=2, rpm0=2500, rpm1=5500)
+    df.insert(0, "time", [f"2026-10-01T12:00:{i * 0.13:06.3f}" for i in range(len(df))])
+    df["clock_ok"] = 1
+    p = tmp_path / "logs" / "2026-10-01"
+    p.mkdir(parents=True)
+    df.to_csv(p / "drive-120000.csv", index=False)
+    for _ in range(2):
+        info = next(iter(Store([tmp_path / "logs"]).drives.values()))
+        assert [x["gear"] for x in info.pulls] == [2]

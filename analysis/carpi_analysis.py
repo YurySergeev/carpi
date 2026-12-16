@@ -22,7 +22,7 @@ import pandas as pd
 ROOT = str(Path(__file__).resolve().parents[1])
 if ROOT not in sys.path:          # the repo root: the health math is shared with the analyzer app
     sys.path.append(ROOT)
-from carpi_app import health      # noqa: E402  (numpy + pandas only)
+from carpi_app import dyno, health    # noqa: E402  (numpy + pandas only)
 
 REQUIRED = ["elapsed_s", "rpm", "speed_kph", "stft_pct", "ltft_pct", "coolant_c",
             "lambda_cmd", "boost_act_kpa", "baro_kpa"]
@@ -360,6 +360,7 @@ def analyze(path):
         "checks": sensor_checks(df),
         "bands": {"steady": steady, "all": trim_bands(df, steady=False)},
         "trace": trace(df),
+        "dyno": dyno.pulls(df),
     }
 
 

@@ -152,6 +152,21 @@ a.timeline-step:focus-visible { background: var(--ink); color: var(--surface); }
 .health-plot .dot--recent { fill: var(--red); fill-opacity: 0.9; }
 .health-plot .dot:hover { fill-opacity: 1; stroke: var(--ink); stroke-width: 1.5; }
 
+/* ---------- Virtual dyno (the explorer) ---------- */
+
+.dyno-plot { display: block; width: 100%; overflow: visible; }
+.dyno-plot .grid { stroke: var(--hair); }
+.dyno-plot .tick { fill: var(--muted); font-family: var(--mono); font-size: 12px; }
+.dyno-plot .line { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+.dyno-plot .line--hp { stroke: var(--red); }
+.dyno-plot .line--tq { stroke: var(--ink); stroke-dasharray: 6 4; }
+.dyno-plot .peak--hp { fill: var(--red); }
+.dyno-plot .peak--tq { fill: var(--ink); }
+.dyno-plot .end-label { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.dyno-plot .end-label--hp { fill: var(--red); }
+.dyno-plot .end-label--tq { fill: var(--ink); }
+.dyno-note { max-width: 46rem; margin-top: 0.75rem; }
+
 /* ---------- Fuel-trim bands (the finding and the explorer) ---------- */
 
 .bands { display: grid; gap: 0.85rem; max-width: 44rem; }
