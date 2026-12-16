@@ -111,3 +111,36 @@ def test_examples_reference_real_controls():
         assert e["tab"] in ("ts", "sc", "cmp", "map")
         assert set(e.get("filters", [])) <= set(FILTERS), e["id"]
         assert set(e["set"]) <= set(CONTROLS), e["id"]
+
+
+def test_drive_summaries_carry_health_numbers_through_the_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr("carpi_app.config.CACHE_DIR", tmp_path / ".cache")
+    rows = [HEADER] + [f"2026-10-01T12:{i // 60:02d}:{i % 60:02d}.000,{i:.2f},1,800,40,99,30,10,1,1,1,15,10,0,90,30,2,14.2,98"
+                       for i in range(120)]
+    p = tmp_path / "logs" / "2026-10-01"
+    p.mkdir(parents=True)
+    (p / "drive-120000.csv").write_text("\n".join(rows) + "\n")
+    (p / "drive-120000.json").write_text(json.dumps({"car": {"misfires": {"this_cycle": [0, 2, 0, 1]}}}))
+    for _ in range(2):                                     # computed, then read back from index.json
+        info = next(iter(Store([tmp_path / "logs"]).drives.values()))
+        assert info.health["charge_v"] == 14.2 and info.health["idle_trim"] == 3.0
+        assert info.health["misfires"] == 3 and info.health["warmup_min"] is None
+
+
+def test_the_health_figure_has_a_row_per_metric_and_a_verdict_each():
+    from types import SimpleNamespace as NS
+    from carpi_app import health
+    from carpi_app.views.health import build
+    drives = [NS(id=f"d{i}", start=f"2026-10-{i + 1:02d}T12:00:00", tag="baseline" if i < 15 else "post-pcv",
+                 health={"charge_v": 14.2, "idle_trim": 7.0 if i < 15 else 1.0, "warmup_min": None,
+                         "rear_o2_trim": None, "misfires": None}) for i in range(20)]
+    fig, verdicts, meta = build(drives)
+    assert [v[0] for v in verdicts] == [m[0] for m in health.METRICS.values()]
+    flags = {label: flag for label, _, flag in verdicts}
+    assert flags["Charging voltage"] == "steady" and flags["Idle fuel trim"] == "lower"
+    assert flags["Warm-up time (cold start)"] is None
+    assert len(meta) == len(fig.data) == 4                 # 2 metrics x 2 tags
+    assert len(fig.layout.shapes) == 2                     # a normal band for each metric with a verdict
+    assert sum(t.showlegend for t in fig.data) == 2
+    assert "%H" not in "".join(t.hovertemplate for t in fig.data)     # dates only
+    assert build([])[1] == []

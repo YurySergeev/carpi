@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css" integrity="sha384-IfV0B7MIOYuO95kO9G5ySKPz/85zqFNOAs8iy4tkK5zd9izhJAB8b7lHrwYqqmYE" crossorigin="anonymous">
   <link rel="stylesheet" href="site.css?v=2026-12-15">
-  <link rel="stylesheet" href="style.css?v=2026-12-15b">
+  <link rel="stylesheet" href="style.css?v=2026-12-16">
   <script>
     document.documentElement.classList.add('js');
     // Restore Sport mode before first paint. Shared with the main site: same origin, same key.
@@ -20,7 +20,7 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js" integrity="sha384-XMP23k7YSCFr13Xrkxh4IO0v1W+8fB6AP+3Vycxphp2Z0V2vocAZHyuGaFCysrtM" crossorigin="anonymous" defer></script>
   <script src="site.js?v=2026-12-15" defer></script>
-  <script src="app.js?v=2026-12-15b" defer></script>
+  <script src="app.js?v=2026-12-16" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#content">Skip to content</a>
@@ -33,6 +33,7 @@
           <li><a href="#finding">Finding</a></li>
           <li><a href="#built">How it's built</a></li>
           <li><a href="#checks">Checks</a></li>
+          <li><a href="#health">Health</a></li>
           <li><a href="#drives">Drives</a></li>
         </ul>
       </nav>
@@ -199,10 +200,21 @@
       </div>
     </section>
 
-    <!-- ============ 04 · Explore the drives ============ -->
-    <section class="section section--gray" id="drives" aria-labelledby="drives-h">
+    <!-- ============ 04 · Health over time ============ -->
+    <section class="section section--gray" id="health" aria-labelledby="health-h">
       <div class="wrap">
-        <h2 class="section-label" id="drives-h">04 · Explore the drives</h2>
+        <h2 class="section-label" id="health-h">04 · Health over time</h2>
+        <p class="checks-headline" data-reveal>The rest of the car, drive by drive.</p>
+        <p class="checks-intro" data-reveal>One number per drive for each measure. The shaded band is where most earlier drives fell: this car's own normal, not a spec sheet. The latest five drives are in red, and the line under each title says whether they've moved.</p>
+        <!-- app.js draws one small chart per measure here, from data/all.json -->
+        <div class="health-grid" id="health-charts" data-reveal><p class="note">Loading…</p></div>
+      </div>
+    </section>
+
+    <!-- ============ 05 · Explore the drives ============ -->
+    <section class="section section--white" id="drives" aria-labelledby="drives-h">
+      <div class="wrap">
+        <h2 class="section-label" id="drives-h">05 · Explore the drives</h2>
         <div class="explorer" id="explorer">
           <noscript><p class="error">The charts need JavaScript. The raw drive data is <a class="inline-link" href="https://github.com/YurySergeev/carpi/tree/main/data">on GitHub</a>.</p></noscript>
           <p class="explore-intro">Pick a drive. Everything below follows it.</p>

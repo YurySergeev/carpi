@@ -78,3 +78,9 @@ input.num { width: 100%; border: 1px solid #ccc; border-radius: 4px; padding: 7p
 .ex-title { font-weight: 600; font-size: 14.5px; }
 .ex-blurb { font-size: 13px; color: var(--ink2); flex: 1; }
 .ex-open { font-size: 13px; color: var(--accent); font-weight: 600; margin-top: 4px; }
+
+/* Health tab */
+.health-verdicts { list-style: none; padding: 0; margin: 8px 0 4px; font-size: 13px; color: var(--ink2); }
+.health-verdicts li { margin: 2px 0; }
+.health-verdicts .flag-higher, .health-verdicts .flag-lower { color: var(--warn, #b26b00); font-weight: 600; }
+.health-verdicts .flag-none { color: var(--muted); }

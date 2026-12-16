@@ -326,6 +326,95 @@ function renderIdleChart() {
   svg.replaceChildren(...nodes);
 }
 
+// ---------- story: health over time ----------
+
+const HEALTH_RECENT = 5;   // the latest drives the verdict is about (carpi_app/health.py RECENT)
+
+// One small chart per measure in all.json "health": a dot per drive by date (the latest ones in red),
+// the car's normal band and the verdict. All charts share one date axis, so they line up.
+function renderHealthCharts() {
+  const grid = $("health-charts");
+  if (!grid) return;
+  const charts = Array.isArray(state.all?.health) ? state.all.health.filter((h) => h.points?.length) : [];
+  if (!charts.length) {
+    grid.replaceChildren(el("p", { class: "note", text: "The health charts appear once drives have been analyzed." }));
+    return;
+  }
+  const days = charts.flatMap((h) => h.points.map((p) => dayNum(p[0])));
+  const span = [Math.min(...days), Math.max(...days)];
+  const figures = charts.map((h) => {
+    const svg = svgEl("svg", { class: "health-plot", role: "img", focusable: "false" });
+    const flagged = h.flag === "higher" || h.flag === "lower";
+    const figure = el("figure", { class: "health-chart" },
+      el("figcaption", { class: "evidence-caption", text: h.label }),
+      el("p", { class: `health-verdict${flagged ? " is-flagged" : ""}`, text: h.verdict }), svg);
+    return { figure, svg, h };
+  });
+  grid.replaceChildren(...figures.map((f) => f.figure));
+  let width = 0;
+  new ResizeObserver(() => {
+    if (grid.clientWidth === width) return;
+    width = grid.clientWidth;
+    for (const f of figures) drawHealthChart(f.svg, f.h, span, f.figure.clientWidth || 300);
+  }).observe(grid);
+}
+
+// Round gridline values (steps of 1, 2, 2.5 or 5 x 10^n) covering lo..hi, about `count` steps apart
+function niceTicks(lo, hi, count = 3) {
+  const raw = (hi - lo) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const mult = [1, 2, 2.5, 5, 10].find((m) => m * mag >= raw - 1e-12);
+  const step = mult * mag;
+  const start = Math.floor(lo / step + 1e-9) * step;
+  const end = Math.ceil(hi / step - 1e-9) * step;
+  const ticks = [];
+  for (let v = start; v <= end + step / 2; v += step) ticks.push(Math.round(v / step) * step);
+  const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9) + (mult === 2.5 ? 1 : 0));
+  return { ticks, digits };
+}
+
+function drawHealthChart(svg, h, [d0, d1], W) {
+  const H = 150;
+  const pad = { top: 8, right: 8, bottom: 22, left: 44 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+  const values = h.points.map((p) => p[1]);
+  let lo = Math.min(...values, ...(h.band ?? []));
+  let hi = Math.max(...values, ...(h.band ?? []));
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  if (Math.min(...values) >= 0) lo = Math.max(lo, 0);
+  const { ticks, digits } = niceTicks(lo, hi);
+  lo = ticks[0];
+  hi = ticks.at(-1);
+  const x = (iso) => pad.left + (d1 > d0 ? ((dayNum(iso) - d0) / (d1 - d0)) * plotW : plotW / 2);
+  const y = (v) => pad.top + ((hi - v) / (hi - lo)) * plotH;
+  const unit = h.unit ? `${UNIT_GAP(h.unit)}${h.unit}` : "";
+  const nodes = [];
+  if (h.band) {
+    nodes.push(svgEl("rect", { class: "band", x: pad.left, width: plotW, y: y(h.band[1]),
+      height: Math.max(1, y(h.band[0]) - y(h.band[1])) }));
+  }
+  for (const v of ticks) {
+    nodes.push(svgEl("line", { class: "grid", x1: pad.left, x2: W - pad.right, y1: y(v), y2: y(v) }));
+    nodes.push(svgEl("text", { class: "tick", x: pad.left - 6, y: y(v) + 4, "text-anchor": "end" }, num(v, digits)));
+  }
+  const first = isoDay(new Date(d0 * 86400000));
+  const last = isoDay(new Date(d1 * 86400000));
+  nodes.push(svgEl("text", { class: "tick", x: pad.left, y: H - 4, "text-anchor": "start" }, fmtDay(first)));
+  if (d1 > d0) nodes.push(svgEl("text", { class: "tick", x: W - pad.right, y: H - 4, "text-anchor": "end" }, fmtDay(last)));
+  const recentFrom = h.points.length - HEALTH_RECENT;
+  h.points.forEach(([date, value], i) => {
+    const dot = svgEl("circle", { class: i >= recentFrom ? "dot dot--recent" : "dot",
+      cx: x(date).toFixed(1), cy: y(value).toFixed(1), r: 3 });
+    dot.append(svgEl("title", {}, `${fmtDate(date)} · ${num(value, h.digits)}${unit}`));
+    nodes.push(dot);
+  });
+  svg.setAttribute("aria-label", `${h.label}, ${plural(h.points.length, "drive")}: ${h.verdict}.`);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("height", H);
+  svg.replaceChildren(...nodes);
+}
+
 // Show the chart in place of the before/after steps, and redraw it when its width changes
 function watchIdleChart() {
   $("timeline")?.remove();
@@ -634,6 +723,7 @@ async function main() {
   if (pooled) renderPooledFinding(pooled);
   if (state.all?.points.length && $("idle-plot")) watchIdleChart();
   else renderTimeline();
+  renderHealthCharts();
   renderSignalChips();
 
   // The story drive's JSON feeds the hero line (and the finding, without all.json). If it fails,

@@ -19,6 +19,11 @@ from pathlib import Path
 
 import pandas as pd
 
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:          # the repo root: the health math is shared with the analyzer app
+    sys.path.append(ROOT)
+from carpi_app import health      # noqa: E402  (numpy + pandas only)
+
 REQUIRED = ["elapsed_s", "rpm", "speed_kph", "stft_pct", "ltft_pct", "coolant_c",
             "lambda_cmd", "boost_act_kpa", "baro_kpa"]
 KPH_TO_MPH = 0.621371
@@ -27,6 +32,9 @@ RUNNING_RPM = 400
 COLD_RUN_MIN = 10       # minutes: a shorter run may end before the engine warms up
 BANDS = [("Idle, under 1,000", 0, 1000), ("1,000–1,800", 1000, 1800),
          ("1,800–2,500", 1800, 2500), ("2,500 and up", 2500, math.inf)]
+# The viewer's "Health over time" charts. Idle trim isn't here: the finding already charts it.
+HEALTH_CHARTS = ["warmup_min", "charge_v", "rear_o2_trim", "misfires"]
+MIN_MISFIRE_DRIVES = 5      # misfire counts exist from Dec 2026 on; chart them once a few drives have them
 # trace column -> decimals
 TRACE_SIGNALS = {
     "speed_mph": 1, "rpm": 0, "boost_psi": 2, "trim_pct": 1, "load_pct": 1,
@@ -264,7 +272,7 @@ def fleet(paths):
     totals = {"drives": 0, "skipped": 0, "miles": 0.0, "hours": 0.0, "samples": 0, "latest": None}
     counts = [{"drives": 0, "miles": 0.0} for _ in GROUPS]
     pooled = [[[0.0, 0.0] for _ in BANDS] for _ in GROUPS]    # per group, per band: [sum trim x s, sum s]
-    points, checks = [], {}
+    points, checks, healths = [], {}, []
     for path in sorted(Path(p) for p in paths):
         meta = drive_meta(path)
         day = drive_date(path, meta)
@@ -293,6 +301,7 @@ def fleet(paths):
                 acc[1] += b["seconds"]
         if s["idle_trim_pct"] is not None:
             points.append([day, round(s["idle_trim_pct"], 2), g, round(s["duration_s"] / 60)])
+        healths.append((day, g, health.drive_metrics(df, meta)))
         for c in sensor_checks(df):
             t = checks.setdefault(c["name"], {"name": c["name"], "reference": c["reference"],
                                               "passed": 0, "failed": 0, "not_run": 0})
@@ -306,7 +315,24 @@ def fleet(paths):
                   for band, (trim, sec) in zip(BANDS, acc)],
     } for (label, _), n, acc in zip(GROUPS, counts, pooled)]
     points.sort(key=lambda p: p[0])
-    return {"totals": totals, "groups": groups, "points": points, "checks": list(checks.values())}
+    return {"totals": totals, "groups": groups, "points": points, "checks": list(checks.values()),
+            "health": health_story(healths)}
+
+
+def health_story(healths):
+    """[(day, group, health.drive_metrics)] -> one chart per metric that has drives: its points by date
+    ([day, value, group]), the car's normal band and the verdict on the latest drives. Dates only."""
+    healths = sorted(healths, key=lambda h: h[0])           # stable: same-day drives keep their file order
+    out = []
+    for key in HEALTH_CHARTS:
+        pts = [[day, m[key], g] for day, g, m in healths if m[key] is not None]
+        if not pts or (key == "misfires" and len(pts) < MIN_MISFIRE_DRIVES):
+            continue
+        label, unit, digits, _ = health.METRICS[key]
+        d = health.drift([p[1] for p in pts], key)
+        out.append({"key": key, "label": label, "unit": unit, "digits": digits, "points": pts, **d,
+                    "verdict": health.verdict(key, d)})
+    return out
 
 
 def trace(df):

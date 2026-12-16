@@ -131,6 +131,27 @@ a.timeline-step:focus-visible { background: var(--ink); color: var(--surface); }
 .idle-plot .pending { fill: none; stroke: var(--faint); stroke-dasharray: 4 4; }
 .idle-plot .pending-label { fill: var(--muted); font-size: 12px; font-weight: 600; }
 
+/* ---------- Health over time: one small chart per measure ---------- */
+
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: clamp(1.5rem, 3vw, 2.5rem);
+  margin-top: clamp(2rem, 4vw, 3rem);
+}
+.health-chart { margin: 0; min-width: 0; }
+.health-verdict { margin: 0.2rem 0 0.6rem; font-size: var(--fs-small); color: var(--muted); }
+.health-verdict.is-flagged { color: var(--ink); font-weight: 600; }
+.health-verdict.is-flagged::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem;
+  margin-right: 0.45rem; border-radius: 50%; background: var(--red); vertical-align: 0.05em; }
+.health-plot { display: block; width: 100%; overflow: visible; }
+.health-plot .band { fill: var(--surface); }
+.health-plot .grid { stroke: var(--hair); }
+.health-plot .tick { fill: var(--muted); font-family: var(--mono); font-size: 11px; }
+.health-plot .dot { fill: var(--ink); fill-opacity: 0.45; }
+.health-plot .dot--recent { fill: var(--red); fill-opacity: 0.9; }
+.health-plot .dot:hover { fill-opacity: 1; stroke: var(--ink); stroke-width: 1.5; }
+
 /* ---------- Fuel-trim bands (the finding and the explorer) ---------- */
 
 .bands { display: grid; gap: 0.85rem; max-width: 44rem; }

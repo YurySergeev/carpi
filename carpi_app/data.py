@@ -5,16 +5,16 @@ import io
 import json
 import threading
 from collections import OrderedDict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import config, filters
+from . import config, filters, health
 from .channels import DERIVED, add_derived
 
-SUMMARY_VERSION = 2
+SUMMARY_VERSION = 3      # 3: per-drive health numbers (health.py)
 
 
 @dataclass
@@ -31,6 +31,7 @@ class DriveInfo:
     peak_boost_psi: float
     mtime: float
     size: int
+    health: dict = field(default_factory=dict)      # health.drive_metrics: one number per metric, or None
 
     @property
     def label(self):
@@ -166,7 +167,7 @@ class Store:
             if "speed_kph" in f else 0.0,
             rows=len(f), max_rpm=float(np.nan_to_num(f["rpm"].max())) if "rpm" in f else 0.0,
             peak_boost_psi=round(float(np.nan_to_num(f["boost_psi"].max())), 1),
-            mtime=st.st_mtime, size=st.st_size)
+            mtime=st.st_mtime, size=st.st_size, health=health.drive_metrics(f, meta))
 
     # ---- frames
     def frame(self, drive_id):

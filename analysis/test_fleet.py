@@ -108,3 +108,48 @@ def test_no_drives_gives_an_empty_story():
     story = ca.fleet([])
     assert story["totals"] == {"drives": 0, "skipped": 0, "miles": 0.0, "hours": 0.0, "samples": 0, "latest": None}
     assert story["points"] == [] and [g["drives"] for g in story["groups"]] == [0, 0]
+
+
+# ---------- health over time ----------
+
+def _healthy(folder, day, volts=14.2, misfires=None):
+    """A drive with 2 minutes of warm idle and charging voltage; misfires: this-cycle counts for the .json."""
+    path = _drive(folder, f"{day}/drive-100000.csv", idle_rows=1200,
+                  meta={"start": f"{day}T10:00:00", **({"car": {"misfires": {"this_cycle": misfires}}}
+                                                         if misfires is not None else {})})
+    df = __import__("pandas").read_csv(path)
+    df["volts"] = volts
+    df.to_csv(path, index=False)
+    return path
+
+
+def test_health_has_one_point_per_drive_by_date_and_never_a_time(tmp_path):
+    paths = [_healthy(tmp_path, f"2026-10-{d:02d}", volts=14.0 + d / 100) for d in (3, 1, 2)]
+    health = {h["key"]: h for h in ca.fleet(paths)["health"]}
+    assert list(health) == ["charge_v"]                      # nothing else measurable in these drives
+    h = health["charge_v"]
+    assert h["label"] == "Charging voltage" and h["unit"] == "V"
+    assert h["points"] == [["2026-10-01", 14.01, 0], ["2026-10-02", 14.02, 0], ["2026-10-03", 14.03, 0]]
+    assert h["flag"] is None and h["verdict"] == "not enough drives yet"
+    assert not re.search(r"\d{1,2}:\d{2}", json.dumps(health))
+
+
+def test_health_judges_the_latest_drives_against_the_earlier_ones(tmp_path):
+    paths = [_healthy(tmp_path, f"2026-10-{d:02d}", volts=14.2 if d <= 10 else 13.2) for d in range(1, 16)]
+    h = ca.fleet(paths)["health"][0]
+    assert (h["normal"], h["recent"], h["flag"]) == (14.2, 13.2, "lower")
+    assert h["verdict"] == "lower than normal: 13.2 V (normal 14.2 V)"
+    assert h["band"][0] < 14.2 < h["band"][1]
+
+
+def test_misfires_join_once_five_drives_have_them(tmp_path):
+    four = [_healthy(tmp_path, f"2026-10-{d:02d}", misfires=[0, 0, d, 0]) for d in range(1, 5)]
+    assert "misfires" not in {h["key"] for h in ca.fleet(four)["health"]}
+    five = four + [_healthy(tmp_path, "2026-10-05", misfires=[1, 0, 0, 0])]
+    h = {h["key"]: h for h in ca.fleet(five)["health"]}["misfires"]
+    assert [p[1] for p in h["points"]] == [1, 2, 3, 4, 1]
+
+
+def test_idle_trim_stays_in_the_finding_not_in_health(tmp_path):
+    keys = {h["key"] for h in ca.fleet([_healthy(tmp_path, "2026-10-01")])["health"]}
+    assert "idle_trim" not in keys

@@ -89,7 +89,7 @@ def test_build_writes_index_drive_json_and_web(tmp_path):
     assert set(drive) == {"trace", "bands"}
     assert set(drive["bands"]) == {"steady", "all"}
     story = json.loads((out / "data" / "all.json").read_text(encoding="utf-8"))
-    assert set(story) == {"totals", "groups", "points", "checks"}
+    assert set(story) == {"totals", "groups", "points", "checks", "health"}
     assert (story["totals"]["drives"], story["totals"]["skipped"]) == (len(PRE_PCV), 0)   # the curated drives
     assert (out / "index.html").exists()
 
@@ -225,7 +225,7 @@ def test_manifest_rejects_dates_that_are_not_plain_toml_dates(tmp_path, value):
 
 from html.parser import HTMLParser
 
-SECTION_IDS = {"content", "top", "finding", "built", "checks", "drives"}
+SECTION_IDS = {"content", "top", "finding", "built", "checks", "health", "drives"}
 URL_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)   # https:, data:, mailto: ...
 
 
