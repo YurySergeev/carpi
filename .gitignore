@@ -9,6 +9,8 @@ tag.txt
 /presets/
 /supported.json
 /upload.json
+/imu_alignment.json
+/rtc.json
 
 # Private notes
 notes/

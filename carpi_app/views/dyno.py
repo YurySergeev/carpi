@@ -18,6 +18,16 @@ def pull_label(when, p):
     return f"{when} · {ORDINAL.get(p['gear'], p['gear'])} gear · {p['rpm'][0]:,}–{p['rpm'][-1]:,} rpm"
 
 
+def method_text(p):
+    """How the pull was measured: the motion sensor (with the speed-only figure as a check) or speed."""
+    if p.get("method") != "accel":
+        return "Speed (engine rpm)"
+    c = p.get("check") or {}
+    if not isinstance(c.get("speed_peak_hp"), (int, float)):
+        return "Motion sensor"
+    return f"Motion sensor; speed alone {c['speed_peak_hp']:.0f} hp ({c['diff_pct']:+.0f}%: slope)"
+
+
 def build(rows, color_by="pull"):
     """rows: [(drive id, when, tag, pull)]. -> (figure, table rows, [(drive id, t0, t1) per trace])."""
     if not rows:
@@ -36,7 +46,8 @@ def build(rows, color_by="pull"):
         table.append({"pull": pull_label(when, p), "tag": tag,
                       "hp": f"{p['peak_hp'][0]:.0f} hp @ {p['peak_hp'][1]:,}",
                       "tq": f"{p['peak_tq'][0]:.0f} lb-ft @ {p['peak_tq'][1]:,}",
-                      "air": f"{p['air_c']:.0f} °C, {p['baro_kpa']:.0f} kPa (×{p['sae']:.2f})"})
+                      "air": f"{p['air_c']:.0f} °C, {p['baro_kpa']:.0f} kPa (×{p['sae']:.2f})",
+                      "how": method_text(p)})
     fig.update_layout(height=560, margin=dict(l=60, r=20, t=20, b=50), hovermode="closest", uirevision=color_by,
                       xaxis_title="Engine speed (rpm)", yaxis_title="Engine hp (solid) · lb-ft (dashed)",
                       legend=dict(orientation="h", y=-0.15, yanchor="top", x=0))
@@ -69,8 +80,9 @@ class Dyno(View):
             rows = [(did, short_label(store, did), store.drives[did].tag, p)
                     for did in ids or [] if did in store.drives for p in store.drives[did].pulls]
             fig, table, meta = build(rows, color_by)
-            head = html.Tr([html.Th(h) for h in ("Pull", "Tag", "Peak power", "Peak torque", "Air (SAE factor)")])
-            body = [html.Tr([html.Td(r[k]) for k in ("pull", "tag", "hp", "tq", "air")]) for r in table]
+            head = html.Tr([html.Th(h) for h in ("Pull", "Tag", "Peak power", "Peak torque", "Air (SAE factor)",
+                                                 "Measured from")])
+            body = [html.Tr([html.Td(r[k]) for k in ("pull", "tag", "hp", "tq", "air", "how")]) for r in table]
             return fig, ([head] + body if body else []), meta
 
         @app.callback(Output(JUMP, "data", allow_duplicate=True), Output(TABS, "value", allow_duplicate=True),

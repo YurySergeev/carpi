@@ -688,7 +688,9 @@ function renderDyno(drive) {
   const p = pulls[state.pull];
   $("dyno-caption").textContent = `Full throttle in ${pullName(p)}: about ${num(p.peak_hp[0])} hp at ` +
     `${num(p.peak_hp[1])} rpm and ${num(p.peak_tq[0])} lb-ft at ${num(p.peak_tq[1])} rpm at the crank, ` +
-    `in ${num(p.air_c)} °C air (standard-weather factor ×${num(p.sae, 2)}).`;
+    `in ${num(p.air_c)} °C air (standard-weather factor ×${num(p.sae, 2)}).` +
+    (p.method === "accel" ? " Measured with the motion sensor, which corrects for hills" +
+      (p.check ? ` (speed alone said ${num(p.check.speed_peak_hp)} hp).` : ".") : "");
   $("dyno-note").textContent = drive.dyno.note;
   const svg = $("dyno-plot");
   if (!svg.dataset.watched) {   // redraw on width changes

@@ -26,27 +26,33 @@ def test_gears_come_from_the_measured_ratios(rpm, kph, gear):
 # ---------- a simulated pull with a known engine ----------
 
 def simulate(gear=3, engine_hp=200.0, rpm0=2500, rpm1=6300, dt=0.13, baro=99.0, air_c=25.0, noise=0.0,
-             lead_s=2.0, seed=1):
+             lead_s=2.0, seed=1, grade=0.0, accel=False):
     """A constant-power pull: wheel power = engine power x drivetrain efficiency, minus nothing else;
-    integrate m*k*dv/dt = P/v - drag - rolling. Rows look like the logger's (rpm, whole km/h)."""
+    integrate m*k*dv/dt = P/v - drag - rolling - climbing. Rows look like the logger's (rpm, whole
+    km/h); with accel, also the motion sensor's forward g: (dv/dt + g sin(slope)) / g over each row."""
     ratio = dyno.GEARS[gear]
     m = dyno.MASS_KG
     rho = baro * 1000 / (287.05 * (air_c + 273.15))
     p_wheel = engine_hp * 745.7 * dyno.DRIVETRAIN / dyno.sae_factor(baro, air_c)
+    sin = np.sin(np.arctan(grade))
     v = rpm0 / ratio / 3.6
-    t, rows = 0.0, []
+    t, rows, a_row = 0.0, [], 0.0
     for _ in range(int(lead_s / dt)):                         # steady cruise before the pedal goes down
-        rows.append((t, v, 20.0, 15.0))
+        rows.append((t, v, 20.0, 15.0, sin))
         t += dt
     while v * 3.6 * ratio < rpm1:
-        rows.append((t, v, 60.0, 90.0))
+        rows.append((t, v, 60.0, 90.0, a_row / dyno.G + sin))
+        v0 = v
         for _ in range(20):                                   # fine integration steps
-            f = p_wheel / v - 0.5 * rho * dyno.CDA * v * v - dyno.CRR * m * dyno.G
+            f = p_wheel / v - 0.5 * rho * dyno.CDA * v * v - dyno.CRR * m * dyno.G - m * dyno.G * sin
             v += f / (m * dyno.rotating(gear)) * dt / 20
+        a_row = (v - v0) / dt                                 # the sensor's average over the next row
         t += dt
-    rows.append((t, v, 10.0, 5.0))                            # lift
+    rows.append((t, v, 10.0, 5.0, a_row / dyno.G + sin))      # lift
     rng = np.random.default_rng(seed)
-    df = pd.DataFrame(rows, columns=["elapsed_s", "v", "pedal_pct", "throttle_pct"])
+    df = pd.DataFrame(rows, columns=["elapsed_s", "v", "pedal_pct", "throttle_pct", "accel_fwd_g"])
+    if not accel:
+        df = df.drop(columns="accel_fwd_g")
     df["rpm"] = df["v"] * 3.6 * ratio + rng.normal(0, noise, len(df))
     df["speed_kph"] = (df["v"] * 3.6).round()
     df["baro_kpa"], df["ambient_c"] = baro, air_c
@@ -134,3 +140,32 @@ def test_the_pis_gear_table_is_the_dynos():
     """carpi_poi.py (standard library, on the Pi) names gears in its pull points with the same table."""
     import carpi_poi
     assert carpi_poi.GEARS == dyno.GEARS and carpi_poi.GEAR_TOL == dyno.GEAR_TOL
+
+
+
+# ---------- with the motion sensor ----------
+
+def test_without_the_motion_sensor_the_speed_method_stands():
+    [p] = dyno.pulls(simulate())
+    assert p["method"] == "speed" and "check" not in p
+
+
+def test_on_the_flat_both_methods_agree():
+    [p] = dyno.pulls(simulate(accel=True))
+    assert p["method"] == "accel" and p["peak_hp"][0] == pytest.approx(200, rel=0.02)
+    assert abs(p["check"]["diff_pct"]) < 2
+
+
+def test_up_a_5_percent_slope_the_accelerometer_keeps_the_curve_right():
+    [p] = dyno.pulls(simulate(grade=0.05, accel=True))
+    assert p["method"] == "accel" and p["peak_hp"][0] == pytest.approx(200, rel=0.02)
+    assert p["check"]["speed_peak_hp"] < 185 and p["check"]["diff_pct"] < -8    # the hill ate it
+    [old] = dyno.pulls(simulate(grade=0.05))
+    assert old["method"] == "speed" and old["peak_hp"][0] < 185
+
+
+def test_a_sensor_that_dropped_out_mid_pull_isnt_used():
+    df = simulate(accel=True)
+    df.loc[df.index[len(df) // 3: len(df) // 2], "accel_fwd_g"] = np.nan
+    [p] = dyno.pulls(df)
+    assert p["method"] == "speed"

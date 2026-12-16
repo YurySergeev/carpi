@@ -24,12 +24,17 @@ the next drive. A 30-minute drive is about 0.35 MB over the network (git compres
 ## What goes public
 
 The analyzer gets every drive with at least 10 rows, raw: the CSV with its timestamps (so the date
-and time of day of each drive), and the `.json` with its tag and preset. There's no GPS on the Pi,
-so no locations. Left out:
+and time of day of each drive), and the `.json` with its tag and preset, plus its points of
+interest. Left out:
 
 - drives recorded while **Publish new drives** was off on the phone page (`"publish": false` in
   their `.json`). They're still backed up to `carpi-data`.
 - identical copies, and drives under 10 rows.
+- **every GPS track** (`gps/<day>/track-HHMMSS.csv`, written when the GPS is plugged in). Tracks
+  are the only files with positions. They're backed up to `carpi-data`, which is private, and stop
+  there: `publish.py` copies drives and their points of interest only, the drive CSV never has a
+  position column, and the safety check fails a publish if a position shows up anywhere but a track.
+  The analyzer on your own PC draws them (Route map tab); the public one has no such tab.
 
 **Hiding a drive that's already public:** on GitHub, open the drive's `.json` in `carpi-data`, add
 `"publish": false`, and commit. The Action republishes without it within a few minutes. Each publish
@@ -161,8 +166,11 @@ Uploads run at the lowest CPU and disk priority, so they never slow the logger d
 the same issue), and the analyzer keeps its last good build. The run's log says why. Most often the
 safety check (`deploy/check_drives.py`) found a file that isn't a drive. It allows only
 `YYYY-MM-DD/drive-HHMMSS.csv|json` and the older `drive-YYYY-MM-DD_HHMMSS.csv|json`, CSVs under
-20 MB with known columns and numbers, `.json` files with known keys, and each drive's points of
-interest, `poi/<the drive's name>.json` (`carpi_poi.py`), in their exact shape. Fix or delete the file on
+20 MB with known columns and numbers, `.json` files with known keys, each drive's points of
+interest, `poi/<the drive's name>.json` (`carpi_poi.py`), and GPS tracks,
+`gps/YYYY-MM-DD/track-HHMMSS.csv` with exactly the track's columns, in their exact shape. A column
+that could hold a position (`lat`, `lon`, `latitude`, `location`…) in a drive CSV, or such a key in
+a point of interest, fails the check. Fix or delete the file on
 GitHub; the commit reruns the Action. **Actions → Publish analyzer → Run workflow** reruns it by hand.
 
 **Replacing a key.** The Pi's: delete `~/.ssh/carpi_data` and `~/.ssh/carpi_data.pub` on the Pi, run

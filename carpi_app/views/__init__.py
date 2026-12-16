@@ -41,6 +41,7 @@ class View:
     id = "view"
     label = "View"
     order = 100
+    local_only = False         # True: left out of the public app (config.PUBLIC), e.g. the route map
 
     def layout(self, store):
         raise NotImplementedError
@@ -84,8 +85,14 @@ def lazy_callback(app, view_id, *deps, **kw):
     return deco
 
 
+def active_views():
+    """The views this app shows: all of them on your PC, the public ones in the hosted app."""
+    from .. import config
+    return [v for v in VIEWS if not (config.PUBLIC and v.local_only)]
+
+
 def sig_stores():
-    return [dcc.Store(id=f"{v.id}-sig") for v in VIEWS]
+    return [dcc.Store(id=f"{v.id}-sig") for v in active_views()]
 
 
 # ---- small shared helpers
@@ -116,5 +123,5 @@ def note(total, shown, err=None, extra=""):
     return out
 
 
-for _m in ("timeseries", "scatter", "compare", "health", "dyno", "points", "map3d", "guide"):
+for _m in ("timeseries", "scatter", "compare", "health", "dyno", "points", "route", "map3d", "guide"):
     importlib.import_module(f"{__name__}.{_m}")

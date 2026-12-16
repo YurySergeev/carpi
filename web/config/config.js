@@ -231,6 +231,7 @@ class DemoLink {
       hz: DEFAULT_HZ, preset: { id: preset.id, name: preset.name },
       car: { mil: false, codes: 0, ready: 6, monitors: 7, not_ready: ["evap"], km_cleared: 1834, warmups: 41,
         misfires: [0, 0, 1, 0], misfires_avg: [0, 0, 0, 0], dtcs: [], pending: ["P2187"] },
+      sensors: { gps: { state: "fix", sats: 9, hdop: 0.9 }, imu: { state: "aligned" }, clock: this.clockSource || "gps" },
     };
   }
 
@@ -287,6 +288,12 @@ class DemoLink {
       iat_c: 9 + t * 0.02, ambient_c: 4, cat_temp_c: 200 + t * 2, o2s2_v: 0.7, o2s2_trim_pct: 0,
       lt_o2s2_trim_pct: 0, volts: 14.2 + wob(0.1), baro_kpa: 98, fuel_pct: 41, run_time_s: t,
       purge_pct: driving ? 12 + wob(3) : 0, fuel_status: t < 40 ? 1 : 2,
+      // GPS and motion sensor (carpi_sensors.py): the speedometer reads ~3 % high
+      gps_speed_kph: driving ? Math.max(0, 55 + 25 * Math.sin(t / 9)) / 1.03 : 0, gps_alt_m: 285 + 12 * Math.sin(t / 40),
+      gps_heading_deg: (t * 4) % 360, gps_sats: 9, gps_hdop: 0.9,
+      accel_fwd_g: driving ? 0.079 * Math.cos(t / 9) + 0.12 * Math.max(0, phase) + wob(0.03) : wob(0.01),
+      accel_side_g: driving ? 0.32 * Math.sin(t / 4) + wob(0.03) : wob(0.01), accel_up_g: wob(0.04),
+      accel_peak_g: driving ? 0.38 + wob(0.05) : 0.02, yaw_dps: driving ? 9 * Math.sin(t / 4) : 0,
     };
   }
 
@@ -306,6 +313,9 @@ class DemoLink {
         values[col] = [+sim[col].toFixed(3), +age.toFixed(2)];
       }
     }
+    for (const col of SENSOR_COLUMNS) {               // not catalog values: the logger adds them when fitted
+      if ((!cols || cols.includes(col)) && col in sim) values[col] = [+sim[col].toFixed(3), +(0.05 + Math.random() * 0.1).toFixed(2)];
+    }
     return { state: "logging", drive: "2026-10-30/drive-071502.csv", values };
   }
 
@@ -313,7 +323,7 @@ class DemoLink {
     const presets = this.builtin.map((p) => ({ ...p, builtin: true }))
       .concat([...this.user].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ ...p, builtin: false })));
     return { ...this.live(), presets, active: this.active, tag: this.tag, supported: this.supported,
-      clock: { synced: false, source: this.clockSource || "none", zone: this.zone || "UTC" } };
+      clock: { synced: false, source: this.clockSource || "gps", zone: this.zone || "UTC" } };
   }
 
   // ---- settings: same shapes as carpi_net.py / carpi_admin.py (made-up network names) ----
@@ -387,11 +397,11 @@ class DemoLink {
       case "net": case "net_scan": case "net_add": case "net_forget": case "net_priority": case "net_connect":
         return { ok: true, ...this.netRequest(cmd, args, fail) };
       case "clock": {
-        const set = (this.clockSource || "none") === "none";
+        const set = (this.clockSource || "gps") === "none";
         if (set) this.clockSource = "phone";
         return { ok: true, clock: { synced: false, source: this.clockSource, pi_time_ms: Date.now(),
           zone: this.zone || "UTC", set,
-          reason: set ? "set from the phone" : "the Pi's clock is already ahead of the phone" } };
+          reason: set ? "set from the phone" : "already set from the GPS" } };
       }
       case "timezone": {                  // the demo Pi starts in UTC, so connecting shows the switch
         if (typeof args.zone !== "string" || !/^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+)*$/.test(args.zone))
@@ -494,7 +504,7 @@ const app = {
   system: null, obd: null, lastReply: 0, rtt: null,
   tab: ["home", "live", "analysis", "settings"].includes(store("carpi.tab")) ? store("carpi.tab") : "dash",
   net: null, nearby: [], netErr: null, netFastUntil: 0, clock: null, sync: null, syncBusy: false,
-  protocol: null, liveTimer: null, live: null, liveHist: {}, liveOpen: new Set(), warmHist: [],
+  protocol: null, liveTimer: null, live: null, liveHist: {}, liveOpen: new Set(), warmHist: [], gHist: [], gPeak: 0,
   liveSel: Array.isArray(store("carpi.live")) ? store("carpi.live") : null,   // null: the defaults
   units: { temp: "C", speed: "mph", ...(store("carpi.units") || {}) },
 };
@@ -588,7 +598,7 @@ async function connect(demo = false) {
     applyState(hello);
     // The Pi has no battery-backed clock: if it hasn't synced over the internet, offer it ours
     // (carpi_admin.py only takes it when it's later than the Pi's own time).
-    if (hello.protocol >= 3 && hello.clock && !hello.clock.synced) {
+    if (hello.protocol >= 3 && hello.clock && !hello.clock.synced && hello.clock.source !== "gps") {
       try {
         const r = await app.link.request("clock", { now_ms: Date.now() });
         app.clock = { ...app.clock, synced: r.clock.synced, source: r.clock.source };
@@ -1127,7 +1137,30 @@ function renderDash() {
   if (app.tab !== "dash") return;
   renderLink();
   renderCar();
+  renderSensors();
   renderPi();
+}
+
+// ---------- GPS, motion sensor, clock (status.sensors, carpi_sensors.py) ----------
+// Only their state: the position is never sent to the phone (it stays in the Pi's private track).
+
+const CLOCK_SOURCE = { ntp: "Synced from the internet", gps: "Set from the GPS", phone: "Set from this phone",
+  rtc: "From the clock chip (PiRTC)", none: "Not synced: times may be off" };
+const IMU_STATE = { aligned: "Aligned to the car",
+  aligning: "Aligning: stop for a few seconds, then speed up and brake in a straight line", none: "Not found" };
+
+function renderSensors() {
+  const s = connected() ? (app.status || {}).sensors : null;
+  $("#sensors-card").hidden = !s;                  // an older logger doesn't report them
+  if (!s) return;
+  const g = s.gps || {}, m = s.imu || {};
+  const gps = g.state === "fix" ? `Fix · ${num(g.sats) ? g.sats : "?"} satellites${num(g.hdop) ? ` · HDOP ${g.hdop.toFixed(1)}` : ""}`
+    : g.state === "searching" ? `Searching for satellites${num(g.sats) ? ` (${g.sats} seen)` : ""}` : "Not found";
+  const found = [g.state, m.state].filter((x) => x && x !== "none");
+  const ready = found.length && (g.state === "fix" || g.state === "none" || !g.state) && (m.state === "aligned" || m.state === "none" || !m.state);
+  chip($("#sensors-chip"), !found.length ? "" : ready ? "ok" : "warn", !found.length ? "None fitted" : ready ? "Ready" : "Starting");
+  $("#sensors-kv").innerHTML = [["GPS", gps], ["Motion sensor", IMU_STATE[m.state] || "—"], ["Clock", CLOCK_SOURCE[s.clock] || "—"]]
+    .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }
 
 // ---------- live ----------
@@ -1179,13 +1212,31 @@ const SHOW = {
   purge_pct: { label: "EVAP purge", unit: "%", d: 0 },
   fuel_status: { label: "Fuel system", kind: "fuelsys" },
   boost_act_kpa: null, boost_cmd_kpa: null, o2s1_ma: null, o2s2_trim_pct: null,
+  // GPS and motion sensor (carpi_sensors.py; offered when the Pi reports them)
+  gps_speed_kph: { label: "GPS speed", kind: "speed", d: 0 },
+  gps_alt_m: { label: "Altitude", kind: "alt", d: 0 },
+  gps_heading_deg: { label: "Heading", unit: "°", d: 0 },
+  gps_sats: { label: "Satellites", unit: "", d: 0 },
+  accel_fwd_g: { label: "Forward g", unit: "g", d: 2 },
+  accel_side_g: { label: "Sideways g (left +)", unit: "g", d: 2 },
+  accel_peak_g: { label: "Peak g", unit: "g", d: 2 },
+  yaw_dps: { label: "Turning rate (left +)", unit: "°/s", d: 0 },
+  gps_hdop: null, accel_up_g: null, imu_x_g: null, imu_y_g: null, imu_z_g: null, imu_gx_dps: null, imu_gy_dps: null,
+  imu_gz_dps: null,
 };
+const SENSOR_COLUMNS = ["gps_speed_kph", "gps_alt_m", "gps_heading_deg", "gps_sats", "gps_hdop", "accel_fwd_g",
+  "accel_side_g", "accel_up_g", "accel_peak_g", "yaw_dps"];
+const SENSOR_TILES = { gps: ["gps_speed_kph", "gps_alt_m", "gps_heading_deg", "gps_sats"],
+  imu: ["gmeter", "accel_fwd_g", "accel_side_g", "accel_peak_g", "yaw_dps"] };
+const GMETER_TRAIL_S = 5;
 // Values worked out from two columns. They appear right after the "after" column.
 const DERIVED = {
   boost: { label: "Boost", unit: "psi", d: 1, from: ["boost_act_kpa", "baro_kpa"], after: "boost_act_kpa",
     calc: (v) => (v.boost_act_kpa - v.baro_kpa) / 6.895 },
   trim: { label: "Total fuel trim", unit: "%", d: 1, from: ["stft_pct", "ltft_pct"], after: "ltft_pct",
     calc: (v) => v.stft_pct + v.ltft_pct },
+  gmeter: { label: "G-meter", unit: "g", d: 2, kind: "gmeter", from: ["accel_fwd_g", "accel_side_g"], after: null,
+    calc: (v) => Math.hypot(v.accel_fwd_g, v.accel_side_g) },
 };
 
 const liveSupported = () => num(app.protocol) && app.protocol >= 2;
@@ -1212,6 +1263,9 @@ function liveChoices() {
       if (d.after === col && d.from.every((c) => have.has(c))) out.push(id);
     }
   }
+  const sensors = (app.status || {}).sensors || {};
+  if (sensors.gps && sensors.gps.state && sensors.gps.state !== "none") out.push(...SENSOR_TILES.gps);
+  if (sensors.imu && sensors.imu.state === "aligned") out.push(...SENSOR_TILES.imu);
   return out;
 }
 
@@ -1246,6 +1300,7 @@ function liveConvert(id, v) {
   const info = liveInfo(id);
   if (info.kind === "temp") return showTemp(v);
   if (info.kind === "speed") return app.units.speed === "mph" ? v * 0.621371 : v;
+  if (info.kind === "alt") return app.units.speed === "mph" ? v * 3.28084 : v;
   return info.scale ? v * info.scale : v;
 }
 
@@ -1257,7 +1312,9 @@ function liveFormat(id, v) {
   const info = liveInfo(id);
   if (info.kind === "duration") return { text: fmtDuration(v), unit: "" };
   if (info.kind === "fuelsys") return { text: FUEL_SYSTEM[v] || String(v), unit: "" };
-  const unit = info.kind === "temp" ? tempUnit() : info.kind === "speed" ? (app.units.speed === "mph" ? "mph" : "km/h") : info.unit;
+  const mph = app.units.speed === "mph";
+  const unit = info.kind === "temp" ? tempUnit() : info.kind === "speed" ? (mph ? "mph" : "km/h")
+    : info.kind === "alt" ? (mph ? "ft" : "m") : info.unit;
   return { text: liveConvert(id, v).toFixed(info.d ?? 1), unit };
 }
 
@@ -1300,6 +1357,12 @@ function onLive(live) {
     if (x && x.age <= LIVE_STALE_S) h.push([now, x.v]);
     while (h.length && h[0][0] < now - TREND_S) h.shift();
   }
+  const f = liveValue("accel_fwd_g"), sd = liveValue("accel_side_g");
+  if (f && sd && f.age <= LIVE_STALE_S && sd.age <= LIVE_STALE_S) {
+    app.gHist.push([now, f.v, sd.v]);
+    app.gPeak = Math.max(app.gPeak, Math.hypot(f.v, sd.v));
+  }
+  while (app.gHist.length && app.gHist[0][0] < now - GMETER_TRAIL_S) app.gHist.shift();
   renderLive();
 }
 
@@ -1346,6 +1409,7 @@ function renderChips() {
 function buildTiles() {
   $("#live-tiles").innerHTML = selectedTiles().map((id) => {
     const open = app.liveOpen.has(id);
+    if (id === "gmeter") return gmeterTile();
     return `<button class="ltile${open ? " open" : ""}" type="button" data-id="${esc(id)}" aria-expanded="${open}">
       <span class="k"><span>${esc(liveInfo(id).label)}</span><span class="age"></span></span>
       <span class="v"><span class="num">—</span><small class="u"></small></span>
@@ -1373,8 +1437,38 @@ function updateTiles() {
       ageEl.textContent = x.age < 9.5 ? `${x.age.toFixed(1)} s` : ago(x.age);
       el.classList.toggle("stale", x.age > LIVE_STALE_S);
     }
-    if (el.classList.contains("open")) drawTrend(el, id);
+    if (id === "gmeter") drawGmeter(el);
+    else if (el.classList.contains("open")) drawTrend(el, id);
   }
+}
+
+// The g-meter: forward g up (braking down), turning left to the left, the last 5 s as a trail and
+// the highest g since the page opened as a ring. Rings at 0.5 g and 1 g.
+function gmeterTile() {
+  return `<div class="ltile gmeter" data-id="gmeter">
+    <span class="k"><span>${esc(DERIVED.gmeter.label)}</span><span class="age"></span></span>
+    <span class="v"><span class="num">—</span><small class="u"></small></span>
+    <svg viewBox="-1.15 -1.15 2.3 2.3" role="img" aria-label="G-meter: forward up, braking down, left turns left">
+      <circle r="1" class="ring"/><circle r="0.5" class="ring"/>
+      <line x1="-1.1" y1="0" x2="1.1" y2="0" class="axis"/><line x1="0" y1="-1.1" x2="0" y2="1.1" class="axis"/>
+      <text x="0" y="-1.02" class="lbl">go</text><text x="0" y="1.1" class="lbl">brake</text>
+      <circle r="0" class="peak"/><polyline points="" class="trail"/><circle r="0.07" cx="0" cy="0" class="dot"/>
+    </svg>
+    <span class="mm"><span>peak <span class="pk">—</span></span><span>last ${GMETER_TRAIL_S} s</span></span>
+  </div>`;
+}
+
+function drawGmeter(el) {
+  const clamp = (x) => Math.max(-1.1, Math.min(1.1, x));
+  const xy = ([, f, s]) => [clamp(-s), clamp(-f)];        // left is -x; forward is up (-y in SVG)
+  const h = app.gHist;
+  el.querySelector(".trail").setAttribute("points", h.map((p) => xy(p).map((v) => v.toFixed(3)).join(",")).join(" "));
+  const dot = el.querySelector(".dot"), last = h[h.length - 1];
+  const [x, y] = last ? xy(last) : [0, 0];
+  dot.setAttribute("cx", x.toFixed(3));
+  dot.setAttribute("cy", y.toFixed(3));
+  el.querySelector(".peak").setAttribute("r", Math.min(app.gPeak, 1.1).toFixed(3));
+  el.querySelector(".pk").textContent = app.gPeak > 0 ? `${app.gPeak.toFixed(2)} g` : "—";
 }
 
 function drawTrend(el, id) {
@@ -1592,10 +1686,11 @@ function renderWifi(on) {
 function renderPiInfo(on) {
   const n = on ? app.net || {} : {};
   const c = on ? app.clock : null;
-  const clockText = !c ? "—" : c.synced ? "Synced from the internet"
-    : c.source === "phone" ? "Set from this phone" : "Not synced: times may be off";
-  chip($("#clock-chip"), !c ? "" : c.synced || c.source === "phone" ? "ok" : "warn",
-    !c ? "—" : c.synced ? "Clock synced" : c.source === "phone" ? "Clock from phone" : "Clock not synced");
+  const clockText = !c ? "—" : c.synced ? CLOCK_SOURCE.ntp : CLOCK_SOURCE[c.source] || CLOCK_SOURCE.none;
+  const trusted = c && (c.synced || ["gps", "phone", "rtc"].includes(c.source));
+  const short = { gps: "Clock from GPS", phone: "Clock from phone", rtc: "Clock from RTC" };
+  chip($("#clock-chip"), !c ? "" : trusted ? "ok" : "warn",
+    !c ? "—" : c.synced ? "Clock synced" : short[c.source] || "Clock not synced");
   const other = Object.entries(n.addresses || {}).filter(([iface]) => iface !== "wlan0")
     .map(([iface, ips]) => `${iface} ${ips.join(", ")}`);
   const rows = [["Hostname", n.hostname || "—"], ["Wi-Fi address", (n.wifi && n.wifi.ip) || "—"]];

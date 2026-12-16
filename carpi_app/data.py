@@ -14,7 +14,7 @@ import pandas as pd
 from . import config, dyno, filters, health
 from .channels import DERIVED, add_derived
 
-SUMMARY_VERSION = 4      # 3: per-drive health numbers (health.py); 4: dyno pulls (dyno.py)
+SUMMARY_VERSION = 5      # 3: per-drive health numbers (health.py); 4: dyno pulls (dyno.py); 5: their method
 
 
 @dataclass
@@ -88,6 +88,21 @@ def poi_file(csv_path):
     return None
 
 
+def track_file(csv_path):
+    """A drive's private GPS track (the logger writes <logs>/gps/<day>/track-HHMMSS.csv for
+    <logs>/<day>/drive-HHMMSS.csv), looked for up to two folders up; None if there's none.
+    Only the analyzer on this PC reads it: deploy/publish.py never copies tracks."""
+    p = Path(csv_path)
+    name = p.name.replace("drive-", "track-", 1)
+    if name == p.name:
+        return None
+    for anc in list(p.parents)[:3]:
+        candidate = anc / "gps" / p.parent.relative_to(anc) / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def fingerprint(path):
     p = Path(path)
     h = hashlib.md5()
@@ -113,7 +128,8 @@ class Store:
         self._frames = OrderedDict()
         self._lock = threading.RLock()       # the hosted copy serves several requests at once
         self._cache_file = config.CACHE_DIR / "index.json"
-        self._poi = {}                       # poi file -> (mtime, document)
+        self._poi = {}                       # poi file -> ((mtime_ns, size), document)
+        self._tracks = {}                    # track file -> ((mtime_ns, size), DataFrame)
         self.refresh()
 
     # ---- discovery + summaries
@@ -190,18 +206,44 @@ class Store:
         if f is None:
             return None
         try:
-            mtime = f.stat().st_mtime
+            st = f.stat()
+            stamp = (st.st_mtime_ns, st.st_size)       # size too: a rewrite can land in the same tick
             hit = self._poi.get(f)
-            if hit and hit[0] == mtime:
+            if hit and hit[0] == stamp:
                 return hit[1]
             doc = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         doc = doc if isinstance(doc, dict) else None
-        self._poi[f] = (mtime, doc)
+        self._poi[f] = (stamp, doc)
         return doc
 
     # ---- frames
+    def track(self, drive_id):
+        """The drive's GPS track (elapsed_s, lat, lon, alt_m, kph, ...) as a DataFrame, or None.
+        Always None in the public app: positions stay on this PC."""
+        if config.PUBLIC:
+            return None
+        info = self.drives.get(drive_id)
+        f = track_file(info.path) if info else None
+        if f is None:
+            return None
+        try:
+            st = f.stat()
+            stamp = (st.st_mtime_ns, st.st_size)
+            hit = self._tracks.get(f)
+            if hit and hit[0] == stamp:
+                return hit[1]
+            df = pd.read_csv(f)
+        except (OSError, ValueError):
+            return None
+        if not {"elapsed_s", "lat", "lon"} <= set(df.columns):
+            return None
+        df = df.apply(pd.to_numeric, errors="coerce").dropna(subset=["elapsed_s", "lat", "lon"])
+        df = df[(df["lat"].abs() <= 90) & (df["lon"].abs() <= 180)].sort_values("elapsed_s").reset_index(drop=True)
+        self._tracks[f] = (stamp, df)
+        return df
+
     def frame(self, drive_id):
         info = self.drives[drive_id]
         key = (info.path, info.mtime)

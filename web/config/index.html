@@ -9,9 +9,9 @@
   <meta name="robots" content="noindex">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="config.css?v=12">
-  <script src="config.js?v=12" defer></script>
-  <script src="analysis.js?v=12" defer></script>
+  <link rel="stylesheet" href="config.css?v=13">
+  <script src="config.js?v=13" defer></script>
+  <script src="analysis.js?v=13" defer></script>
 </head>
 <body>
   <div class="page">
@@ -54,6 +54,11 @@
         <p class="state" id="car-line">—</p>
         <p class="sub" id="car-sub"></p>
         <dl class="kv" id="car-kv"></dl>
+      </section>
+
+      <section class="card" id="sensors-card" hidden>
+        <div class="card-head"><h2>GPS and motion sensor</h2><span class="chip" id="sensors-chip">—</span></div>
+        <dl class="kv" id="sensors-kv"></dl>
       </section>
 
       <section class="card" id="pi-card">

@@ -357,3 +357,104 @@ def test_the_cli_backfills_a_folder(tmp_path, capsys):
     assert poi.main(["--logs", str(logs)]) == 0
     assert poi.pending(logs) == [] and "2 drive(s)" in capsys.readouterr().out
     assert poi.main(["--logs", str(logs), "--force", "2026-12-15/drive-080000"]) == 0
+
+
+# ---------- GPS and motion sensor (version 2) ----------
+
+SCOLS = COLS + ["gps_speed_kph", "gps_alt_m", "gps_sats", "gps_hdop", "accel_fwd_g", "accel_side_g", "accel_up_g"]
+A = 96.56 / 10                                                     # km/h a second: 0-60 mph in 10.0 s
+
+
+def gps_launch(seconds=12.0, idle_s=3.0, sats=9, hdop=0.8, gap=None):
+    """Idle, then a launch: the car's speedometer reads 3 % high (in whole km/h), the GPS reads true."""
+    rows = [dict(IDLE, gps_speed_kph=0.0, gps_sats=sats, gps_hdop=hdop, gps_alt_m=300) for _ in range(int(idle_s / DT))]
+    for k in range(int(seconds / DT)):
+        v = A * k * DT
+        r = dict(CRUISE, speed_kph=round(v * 1.03), rpm=1500 + 30 * v, pedal_pct=60, throttle_pct=95,
+                 gps_speed_kph=round(v, 2), gps_sats=sats, gps_hdop=hdop, gps_alt_m=300)
+        if gap and gap[0] <= k * DT < gap[1]:
+            r.update(gps_speed_kph=None, gps_sats=None, gps_hdop=None, gps_alt_m=None)
+        rows.append(r)
+    return rows
+
+
+def test_the_version_is_2():
+    assert poi.VERSION == 2 and "g_peak" in poi.KINDS
+    assert {"climb_m", "alt_min_m", "alt_max_m", "speedo_error_pct", "gps_fix_pct"} <= set(poi.TRIP_KEYS)
+
+
+def test_runs_are_timed_by_gps_speed_with_a_good_fix():
+    doc = poi.analyze_text(csv_text(gps_launch(), SCOLS))
+    runs = {(p["v"]["from_mph"], p["v"]["to_mph"]): p for p in kinds(doc, "accel")}
+    r = runs[(0, 60)]
+    assert r["v"]["source"] == "gps" and r["v"]["s"] == pytest.approx(10.0, abs=0.1)   # the true time
+    assert r["text"].endswith("(GPS)")
+    assert runs[(30, 50)]["v"]["source"] == "gps"
+
+
+def test_the_cars_speed_times_them_without_a_good_fix():
+    for rows in (gps_launch(sats=4), gps_launch(hdop=3.5), gps_launch(gap=(6.0, 7.0))):
+        doc = poi.analyze_text(csv_text(rows, SCOLS))
+        r = {(p["v"]["from_mph"], p["v"]["to_mph"]): p for p in kinds(doc, "accel")}[(0, 60)]
+        assert r["v"]["source"] == "obd" and r["v"]["s"] == pytest.approx(10.0 / 1.03, abs=0.15)
+        assert not r["text"].endswith("(GPS)")
+
+
+def test_without_gps_runs_say_they_came_from_the_car():
+    doc = poi.analyze_text(csv_text(launch()))
+    assert {p["v"]["source"] for p in kinds(doc, "accel")} == {"obd"}
+
+
+def g_drive():
+    """Cruise at 50 km/h with a firm launch, a hard left turn, a pothole and a hard stop."""
+    rows = [dict(CRUISE, speed_kph=50, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(40)]
+    rows += [dict(CRUISE, speed_kph=50 + k, accel_fwd_g=0.42, accel_side_g=0.0, accel_up_g=0.0) for k in range(10)]
+    rows += [dict(CRUISE, speed_kph=60, accel_fwd_g=0.0, accel_side_g=0.55, accel_up_g=0.0) for _ in range(10)]
+    rows += [dict(CRUISE, speed_kph=60, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.85)]
+    rows += [dict(CRUISE, speed_kph=60, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(10)]
+    rows += [dict(CRUISE, speed_kph=max(0, round(60 - 22 * k * DT)), accel_fwd_g=-0.62, accel_side_g=0.0,
+                  accel_up_g=0.0) for k in range(21)]
+    rows += [dict(IDLE, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(20)]
+    return rows
+
+
+def test_the_hardest_g_of_each_kind():
+    doc = poi.analyze_text(csv_text(g_drive(), SCOLS))
+    g = {p["v"]["what"]: p for p in kinds(doc, "g_peak")}
+    assert set(g) == {"braking", "launch", "cornering", "bump"}
+    assert g["braking"]["v"]["g"] == pytest.approx(0.62, abs=0.01) and "braking" in g["braking"]["text"]
+    assert g["launch"]["v"]["g"] == pytest.approx(0.42, abs=0.01)
+    assert g["cornering"]["v"]["g"] == pytest.approx(0.55, abs=0.01) and "left" in g["cornering"]["text"]
+    assert g["bump"]["v"]["g"] == pytest.approx(0.85, abs=0.01)
+    assert g["cornering"]["v"]["mph"] == pytest.approx(60 / 1.609344, abs=1)
+
+
+def test_hard_braking_comes_from_the_motion_sensor_when_its_there():
+    doc = poi.analyze_text(csv_text(g_drive(), SCOLS))
+    [b] = kinds(doc, "hard_brake")
+    assert b["v"]["source"] == "imu" and b["v"]["peak_g"] == pytest.approx(0.62, abs=0.01)
+    assert b["v"]["from_mph"] == pytest.approx(37, abs=2) and doc["trip"]["hard_brakes"] == 1
+
+
+def test_firm_but_not_hard_braking_isnt_hard_by_the_motion_sensor():
+    rows = [dict(r, accel_fwd_g=-0.30) if r.get("accel_fwd_g") == -0.62 else r for r in g_drive()]
+    doc = poi.analyze_text(csv_text(rows, SCOLS))
+    assert kinds(doc, "hard_brake") == [] and doc["trip"]["hard_brakes"] == 0
+
+
+def test_climb_altitude_speedometer_error_and_fix_share():
+    rows = []
+    for k in range(400):                                           # 52 s at a true 60 km/h
+        alt = 300 + min(k, 200) * 0.25 - max(0, k - 200) * 0.15   # up 50 m, then down 30 m
+        rows.append(dict(CRUISE, speed_kph=62, gps_speed_kph=60.0, gps_sats=10, gps_hdop=0.7, gps_alt_m=round(alt, 1)))
+    trip = poi.analyze_text(csv_text(rows, SCOLS))["trip"]
+    assert trip["climb_m"] == pytest.approx(50, abs=3)
+    assert (trip["alt_min_m"], trip["alt_max_m"]) == (300.0, 350.0)
+    assert trip["speedo_error_pct"] == pytest.approx(3.3, abs=0.1)
+    assert trip["gps_fix_pct"] == 100.0
+
+
+def test_a_drive_without_sensors_leaves_their_trip_values_empty():
+    doc = poi.analyze_text(csv_text(launch()))
+    assert kinds(doc, "g_peak") == []
+    assert all(doc["trip"][k] is None for k in ("climb_m", "alt_min_m", "alt_max_m", "speedo_error_pct", "gps_fix_pct"))

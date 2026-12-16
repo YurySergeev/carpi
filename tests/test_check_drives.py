@@ -281,3 +281,90 @@ def test_poi_names_match_carpi_poi():
     assert cd.POI_KINDS == set(carpi_poi.KINDS)
     assert cd.POI_TRIP == set(carpi_poi.TRIP_KEYS)
     assert cd.POI_LEVELS == set(carpi_poi.LEVELS)
+
+
+# ---------- GPS and motion sensor ----------
+
+TRACK = "elapsed_s,lat,lon,alt_m,kph,heading_deg,sats,hdop\n1.0,41.5,-81.5,300.0,36.0,90.0,9,0.8\n2.0,41.50011,-81.5,300.1,,,9,0.8\n"
+
+
+def _track(tree, text=TRACK, name="gps/2026-09-26/track-223818.csv"):
+    path = tree / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_sensor_columns_and_records_pass(tree):
+    import carpi_sensors
+    path = tree / "2026-09-26" / "drive-223818.csv"
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join([lines[0] + "," + ",".join(carpi_sensors.COLUMNS)]
+                              + [l + "," + ",".join(["0.1"] * len(carpi_sensors.COLUMNS)) for l in lines[1:]]) + "\n")
+    _meta(tree, clock="gps", gps={"first_fix_s": 31.2, "fix_pct": 97.5, "sats_max": 11, "hdop_median": 0.9},
+          imu={"aligned": True, "aligned_at_s": 120.4, "up": [0.01, -0.02, 0.99], "forward": [0.7, 0.7, 0.0],
+               "source": "this drive"})
+    _track(tree)
+    assert cd.problems(tree) == []
+
+
+def test_a_drive_that_never_got_a_fix_or_alignment_passes(tree):
+    _meta(tree, clock="none", gps={"first_fix_s": None, "fix_pct": 0.0, "sats_max": None, "hdop_median": None},
+          imu={"aligned": False, "aligned_at_s": None, "up": None, "forward": None, "source": None})
+    assert cd.problems(tree) == []
+
+
+@pytest.mark.parametrize("column", ["lat", "lon", "gps_lat", "Longitude", "location"])
+def test_a_position_in_a_drive_fails(tree, column):
+    path = tree / "2026-09-26" / "drive-223818.csv"
+    text = path.read_text()
+    path.write_text(text.replace("time,elapsed_s", f"time,{column}", 1))
+    _only_problem(tree, "a position")
+
+
+@pytest.mark.parametrize("meta, fragment", [
+    ({"clock": "sundial"}, "clock"),
+    ({"gps": {"fix_pct": 90, "lat": 41.5}}, "gps"),
+    ({"gps": {"fix_pct": "lots"}}, "gps"),
+    ({"imu": {"aligned": True, "up": [1, 2]}}, "imu"),
+    ({"imu": {"aligned": "yes"}}, "imu"),
+    ({"imu": {"source": "the internet"}}, "imu"),
+])
+def test_bad_sensor_records_fail(tree, meta, fragment):
+    _meta(tree, **meta)
+    _only_problem(tree, fragment)
+
+
+@pytest.mark.parametrize("text, fragment", [
+    (TRACK.replace("hdop", "hdop,note"), "columns"),
+    (TRACK.replace("elapsed_s,lat", "elapsed_s,latitude"), "columns"),
+    (TRACK.replace("41.5,-81.5", "91.5,-81.5", 1), "out of range"),
+    (TRACK.replace("-81.5,300.0", "-181.5,300.0", 1), "out of range"),
+    (TRACK.replace("36.0", "<b>", 1), "isn't a number"),
+    ("", "empty"),
+])
+def test_a_bad_track_fails(tree, text, fragment):
+    _track(tree, text)
+    _only_problem(tree, fragment)
+
+
+@pytest.mark.parametrize("name", ["gps/2026-09-26/drive-223818.csv", "gps/track-223818.csv",
+                                  "2026-09-26/track-223818.csv", "gps/2026-09-26/track-223818.json",
+                                  "poi/gps/2026-09-26/track-223818.csv"])
+def test_a_track_anywhere_else_fails(tree, name):
+    _track(tree, name=name)
+    assert cd.problems(tree), name
+
+
+def test_a_position_key_in_a_point_of_interest_fails(tree):
+    path = tree / "poi" / "2026-09-26" / "drive-231349.json"
+    path.parent.mkdir(parents=True)
+    point = {"kind": "top_speed", "level": "info", "t0": 1, "t1": 2, "text": "x", "v": {"mph": 76, "lat": 41.5}}
+    path.write_text(json.dumps({"version": 1, "drive": "2026-09-26/drive-231349", "trip": {}, "points": [point]}))
+    _only_problem(tree, "bad point 0")
+
+
+def test_the_check_knows_every_sensor_column():
+    import carpi_sensors
+    assert set(carpi_sensors.COLUMNS) <= cd.COLUMNS and cd.TRACK_COLUMNS == carpi_sensors.TRACK_COLUMNS
+    assert not any(carpi_sensors.is_position(c) for c in cd.COLUMNS)

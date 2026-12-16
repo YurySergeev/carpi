@@ -8,7 +8,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from . import __version__, config, filters
 from .examples import EXAMPLES
 from .data import Store
-from .views import G_DRIVES, G_FILTERS, G_QUERY, G_STATUS, JUMP, TABS, VIEWS, sig_stores
+from .views import G_DRIVES, G_FILTERS, G_QUERY, G_STATUS, JUMP, TABS, active_views, sig_stores
 
 QUERY_HELP = ("Press Enter to apply. Any column, e.g.  rpm > 3000 and coolant_c >= 80   \u00b7   "
               "abs(lambda_err) > 0.05   \u00b7   iat_c.between(30, 45)   \u00b7   2000 < rpm < 3000")
@@ -50,12 +50,13 @@ def sidebar(store):
 
 
 def create_app(store):
+    views = active_views()                # the route map stays out of the public app
     # Public mode loads Dash/Plotly JavaScript from a CDN so a small hosted server only serves data.
     app = Dash(__name__, title="CarPi Analyzer", suppress_callback_exceptions=True,
                serve_locally=not config.PUBLIC,
                update_title=None,
                meta_tags=[{"name": "viewport", "content": "width=device-width, initial-scale=1"}])
-    ids = [v.id for v in VIEWS]
+    ids = [v.id for v in views]
     start_tab = "guide" if config.PUBLIC and "guide" in ids else next(i for i in ids if i != "guide")
     app.layout = html.Div([
         dcc.Store(id=JUMP),
@@ -66,7 +67,7 @@ def create_app(store):
             dcc.Tabs(id=TABS, value=start_tab, className="tabs", mobile_breakpoint=0, children=[
                 dcc.Tab(label=v.label, value=v.id, className="tab", selected_className="tab--on",
                         children=html.Div(v.layout(store), className="pane"))
-                for v in VIEWS]),
+                for v in views]),
         ], className="main"),
     ], className="shell")
 
@@ -108,7 +109,7 @@ def create_app(store):
         return (f"{len(sel)} of {len(allv)} drives selected · "
                 f"{sum(i.distance_mi for i in sel):,.0f} mi · {sum(i.duration_min for i in sel) / 60:.1f} h")
 
-    for v in VIEWS:
+    for v in views:
         v.callbacks(app, store)
     return app
 

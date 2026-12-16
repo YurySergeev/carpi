@@ -126,6 +126,38 @@ def test_points_of_interest_upload_but_dont_count_as_drives(rig):
     assert log == "Points of interest from the Pi"
 
 
+def _track(rig, day, hhmmss):
+    path = rig.logs / "gps" / day / f"track-{hhmmss}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("elapsed_s,lat,lon,alt_m,kph,heading_deg,sats,hdop\n1.0,41.5,-81.5,300,36,90,9,0.8\n")
+
+
+def test_the_drive_being_logged_keeps_its_track_behind_too(rig):
+    rig.setup()
+    rig.add_drive("2026-09-26", "drive-223818", "drive-223818")
+    _track(rig, "2026-09-26", "223818")
+    rig.add_drive("2026-10-30", "drive-081502")
+    _track(rig, "2026-10-30", "081502")
+    rig.logging("2026-10-30/drive-081502.csv")
+    result = rig.run()
+    assert result["uploaded"] == 1 and result["waiting"] == 0           # tracks aren't drives
+    assert "gps/2026-09-26/track-223818.csv" in rig.remote_files()
+    assert not any("081502" in f for f in rig.remote_files())
+    rig.status_file.write_text(json.dumps({"state": "waiting", "updated": time.time()}))
+    rig.run()
+    assert "gps/2026-10-30/track-081502.csv" in rig.remote_files()
+
+
+def test_a_commit_of_only_tracks_says_so(rig):
+    rig.add_drive("2026-09-26", "drive-231349")
+    rig.setup()
+    _track(rig, "2026-09-26", "231349")
+    assert rig.run()["uploaded"] == 0
+    log = subprocess.run(["git", "--git-dir", str(rig.remote), "log", "-1", "--format=%s", "main"],
+                         capture_output=True, text=True, env=rig.env).stdout.strip()
+    assert log == "GPS tracks from the Pi"
+
+
 def test_nothing_new_makes_no_commit(rig):
     rig.add_drive("2026-09-26", "drive-231349")
     rig.setup()

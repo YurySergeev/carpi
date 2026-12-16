@@ -29,7 +29,10 @@ flowchart LR
     GW <-->|diagnostic CAN, 500 kbps| OBD["OBD-II port"]
     OBD <-->|pins 6 and 14| HAT["CAN HAT<br/>MCP2515"]
     HAT <-->|SPI0, IRQ GPIO 25| PI["Raspberry Pi 4<br/>carpi_logger.py"]
-    PI -->|one CSV + JSON per drive| SD[("SD card<br/>~/carpi/logs")]
+    GPS["USB GPS<br/>(optional)"] -->|NMEA, 10 fixes/s| PI
+    IMU["MPU-6050<br/>I2C bus 6 (optional)"] -->|100 samples/s| PI
+    RTC["PiRTC<br/>I2C bus 1 (optional)"] <-->|the time| PI
+    PI -->|one CSV + JSON per drive,<br/>private GPS track| SD[("SD card<br/>~/carpi/logs")]
     PI -->|status.json, live.json<br/>(RAM)| BLE["carpi_ble.py"]
     BLE <-->|Bluetooth LE| PHONE["Phone<br/>web/config page"]
     PHONE -->|preset, tag, upload settings| BLE
@@ -70,6 +73,16 @@ The car's USB port drops power the moment the ignition turns off, so the logger 
 
 At most about 5 s of data is lost per cut.
 
+## GPS, clock chip and motion sensor (optional)
+
+Three small parts add what the car can't report. Each is optional: with none plugged in, a drive is exactly what it was before. Wiring and setup are in [pi-setup](../pi-setup/README.md).
+
+- **GPS** (Adafruit Ultimate GPS with USB): `carpi_gps.py` reads it straight from the serial port (no `gpsd`), sets it to 10 fixes a second, checks every sentence's checksum, and keeps the latest fix. Each row gets GPS speed, altitude, heading, satellites and HDOP. **The position goes only into the drive's private track** (`logs/gps/<day>/track-HHMMSS.csv`, one row a second). The drive CSV never holds one, and the upload check refuses any file that tries ([data-sync.md](data-sync.md)).
+- **Motion sensor** (MPU-6050): `carpi_imu.py` reads it 100 times a second over I2C; each row gets the average and the peak since the row before. It can be mounted any way round: it learns "down" from gravity while the car is stopped, and "forward" from the first few seconds of speeding up or braking in a straight line (matched against the car's own speed). It keeps that in `~/carpi/imu_alignment.json` and checks it again each drive, so moving the sensor is noticed and learned again. Until it's aligned, only its raw axes are recorded.
+- **Clock** (`carpi_clock.py`): the Pi 4 has no clock of its own. At start-up the logger takes the time from the PiRTC chip, but only if CarPi itself last set the chip from a good source (`~/carpi/rtc.json`), and the time is plausible. When the internet hasn't set the time, the first good GPS fix does, once per boot. Whenever the time is good (internet, GPS or the phone), the logger writes it to the chip. The drive's `.json` says where its time came from (`"clock"`).
+
+`carpi_sensors.py` ties them together for the logger. Points of interest, the phone, the analyzer and the dyno use the new columns; see [data-format.md](data-format.md).
+
 ## VW-specific reads (UDS)
 
 Some values, like oil temperature, aren't in standard OBD-II on this car. `Engine.read_did()` reads them with UDS ReadDataByIdentifier (service `0x22`): physical addressing, in the engine's current diagnostic session, with no session changes or security access. `0x22` can only read. If the engine refuses, it raises `NegativeResponse` with the reason. Identifiers get added one at a time, after they're confirmed on the car; the only one so far is the oil-temperature candidate `0x202F`, checked once with `probe_oil.py` ([phone-config.md](phone-config.md#oil-temperature-being-confirmed)).
@@ -79,20 +92,26 @@ Some values, like oil temperature, aren't in standard OBD-II on this car. `Engin
 | Path | Written by | What |
 | --- | --- | --- |
 | `~/carpi/logs/YYYY-MM-DD/drive-HHMMSS.csv` + `.json` | logger | the drives ([data-format.md](data-format.md)) |
+| `~/carpi/logs/gps/YYYY-MM-DD/track-HHMMSS.csv` | logger | a drive's GPS positions, once a second (private: never published) |
+| `~/carpi/logs/poi/YYYY-MM-DD/drive-HHMMSS.json` | Bluetooth service | a drive's points of interest (`carpi_poi.py`) |
 | `~/carpi/tag.txt` | phone or you | one word copied into each new drive's metadata |
 | `~/carpi/active_preset.json` | phone | the preset in use (none = the built-in default) |
 | `~/carpi/presets/<id>.json` | phone | presets saved from the phone |
 | `~/carpi/supported.json` | logger | which values the car answers to, so the phone can grey out the rest |
 | `~/carpi/upload.json` | phone | `{auto, publish}`: the Uploads card's two switches (missing = both on) |
+| `~/carpi/imu_alignment.json` | logger | how the motion sensor is mounted: "up" and "forward" in its own axes |
+| `~/carpi/rtc.json` | logger | when CarPi last set the PiRTC, and from what (internet, GPS or phone) |
 | `~/carpi/logs/.git` | `carpi_sync.py` | makes `logs` a checkout of the private `carpi-data` repo ([data-sync.md](data-sync.md)) |
 | `~/.ssh/carpi_data`, `~/.ssh/known_hosts_github` | `carpi_sync.py --keygen` | the Pi's upload key (it can write `carpi-data` only) and GitHub's pinned host key |
 | `~/carpi/probes/` | probes | `probe_addressing.py` and `probe_oil.py` results |
 | `/run/carpi/status.json` | logger | state, current file, rows, request rate (RAM, every 2 s) |
 | `/run/carpi/live.json` | logger | latest reading of every value, for the Live tab (RAM, every 0.5 s while logging) |
 | `/run/carpi/clock_from_phone` | Bluetooth service | the phone page set the clock, so the logger's `clock_ok` is 1 (RAM) |
+| `/run/carpi/clock_from_gps`, `clock_from_rtc` | logger | it set the clock from the GPS / the PiRTC this boot (RAM) |
 | `/run/carpi/sync.json` | `carpi_sync.py` | the last upload's state, drives waiting, last error (RAM; ages counted from boot) |
 | `/run/carpi/sync-now` | Bluetooth service | **Upload now**: `carpi-sync.path` sees it and starts a run, which deletes it |
 | `/etc/polkit-1/rules.d/50-carpi.rules` | `pi-setup/install.sh` | lets the Bluetooth service manage Wi-Fi, shut down/restart and set the time zone, nothing else ([pi-setup](../pi-setup/README.md)) |
+| `/etc/udev/rules.d/60-carpi-sensors.rules` | `pi-setup/install.sh` | names the GPS `/dev/carpi-gps`; lets the logger read the PiRTC |
 
 Everything under `~/carpi` except the code is git-ignored, so `git pull` never touches it. `/run/carpi` is created by `carpi-logger.service` or `carpi-ble.service`, whichever starts first (`RuntimeDirectory=carpi`).
 

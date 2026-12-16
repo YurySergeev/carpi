@@ -20,13 +20,19 @@ weather. The points ({kind, level, t0, t1, text, v}, times in seconds into the d
     accel       the drive's best 0-30, 0-60, 30-50 and 50-70 mph
     distance    the drive's best 1/8 and 1/4 mile from a stop at full throttle, with trap speed
     pull        each full-throttle stretch: gears, rpm, speeds, boost, spool, timing; redline >= 6,000
-    hard_brake  slowing by 8 mph a second or more
+    hard_brake  slowing by 8 mph a second or more (0.36 g, by the motion sensor when it's fitted)
+    g_peak      the drive's hardest braking, acceleration and cornering, and its biggest bump, in g
     top_speed, peak_boost
     timing_dip, lean_boost, low_volts, high_trim, long_idle   the analyzer's warnings (carpi_stats)
     codes, misfires, power                                    from the drive's .json
 
 Runs are timed from the speed readings themselves (every row, 0.13 s apart, whole km/h), with
-crossings interpolated, so they're good to about a tenth of a second. Ideas from Dragy, Torque Pro,
+crossings interpolated, so they're good to about a tenth of a second. With the GPS fitted, a run
+covered by GPS speed with a good fix (6+ satellites, HDOP 2.5 or less, a reading at least every
+half second) is timed by the GPS instead ("source": "gps", "(GPS)" in the text): speedometers
+read a few percent high. The trip then also has the climb, the lowest and highest altitude, the
+speedometer's error against the GPS at a steady 50 km/h or more, and the share of rows with a fix.
+Positions are never read here (they're only in the private track). Ideas from Dragy, Torque Pro,
 hobDrive, Bouncie and OBDeleven.
 """
 import argparse
@@ -42,7 +48,7 @@ from pathlib import Path
 
 import carpi_stats as cs
 
-VERSION = 1
+VERSION = 2                           # 2: GPS-timed runs, g_peak, motion-sensor braking, altitude
 FOLDER = "poi"
 LOGS = Path("~/carpi/logs").expanduser()
 # Drive names, as carpi_drives and deploy/check_drives.py allow them (a test keeps them the same)
@@ -72,14 +78,21 @@ FUEL_CUT_LAMBDA = 1.5                 # leaner than this: the engine has cut fue
 MAX_POINTS = 200
 REPLY_BYTES = 3800                    # the phone's reply (carpi_control lines are < 4 KB)
 PHONE_V = {"warmup"}                  # kinds whose values the phone formats itself (temperatures)
+GPS_MAX_GAP_S = 0.5                   # a GPS-timed run needs a good reading at least this often
+IMU_HARD_G = HARD_MPH_S * KPH_PER_MPH / 3.6 / G     # 0.36 g: 8 mph a second, by the motion sensor
+G_WINDOW_S = 0.5                      # g averaged over half a second (a pothole isn't braking)
+G_MIN = 0.1                           # smaller peaks aren't worth a point
+CLIMB_STEP_M = 3.0                    # GPS altitude wanders a metre or two: climbs count past this
+SPEEDO_MIN_KPH, SPEEDO_MIN_PAIRS = 50.0, 20
+SENSOR_TRIP = ("climb_m", "alt_min_m", "alt_max_m", "speedo_error_pct", "gps_fix_pct")
 
 LEVELS = ("info", "warn", "crit")
 WARNINGS = ("timing_dip", "lean_boost", "low_volts", "high_trim", "long_idle")
-KINDS = ("warmup", "battery", "accel", "distance", "pull", "hard_brake", "top_speed", "peak_boost",
+KINDS = ("warmup", "battery", "accel", "distance", "pull", "hard_brake", "g_peak", "top_speed", "peak_boost",
          *WARNINGS, "codes", "misfires", "power")
 TRIP_KEYS = ("duration_s", "running_s", "moving_s", "idle_s", "efficiency_pct", "distance_km", "stops",
              "avg_moving_kph", "top_speed_kph", "max_rpm", "full_throttle_s", "rapid_accels", "hard_brakes",
-             "fuel_l", "start_coolant_c", "ambient_c", "iat_rise_c")
+             "fuel_l", "start_coolant_c", "ambient_c", "iat_rise_c", *SENSOR_TRIP)
 LABELS = {spec[0]: spec[1] for spec in cs.DETECTORS}
 
 
@@ -143,20 +156,39 @@ class _Rows:
 
 # ---------- acceleration runs ----------
 
-def _runs(rows, ts, vs):
-    """The drive's best of each run: 0-30/0-60 and the distances from a stop, then the rolling ones."""
+def _runs(rows, ts, vs, gts=(), gvs=()):
+    """The drive's best of each run, by the car's speed, or by the GPS's where it covered one."""
+    best = _best_runs(rows, ts, vs, "obd")
+    if len(gts) > 1:
+        best.update(_best_runs(rows, gts, gvs, "gps", GPS_MAX_GAP_S))
+    return [best[k] for k in sorted(best, key=lambda k: (isinstance(k[0], str), k))]
+
+
+def _best_runs(rows, ts, vs, source, max_gap=None):
+    """{key: point}: the best 0-30/0-60 and distances from a stop, then the rolling runs, timed by
+    the speed readings (ts, vs); with max_gap, only runs without a longer gap between readings."""
     best = {}
+    tag = " (GPS)" if source == "gps" else ""
+
+    def unbroken(t0, t1):
+        if max_gap is None:
+            return True
+        a = max(bisect.bisect_right(ts, t0) - 1, 0)
+        b = min(bisect.bisect_left(ts, t1), len(ts) - 1)
+        return all(ts[k + 1] - ts[k] <= max_gap for k in range(a, b))
 
     def keep(key, point):
-        if key not in best or point["v"]["s"] < best[key]["v"]["s"]:
+        if point and (key not in best or point["v"]["s"] < best[key]["v"]["s"]):
             best[key] = point
 
     def run_point(lo, hi, t_start, t_end):
+        if not unbroken(t_start, t_end):
+            return None
         full = rows.hard_share(t_start, t_end) >= 0.5
         s = t_end - t_start
-        return _point("accel", t_start, t_end, f"{lo}–{hi} mph in {s:.1f} s{', full throttle' if full else ''}",
+        return _point("accel", t_start, t_end, f"{lo}–{hi} mph in {s:.1f} s{', full throttle' if full else ''}{tag}",
                       from_mph=lo, to_mph=hi, s=_r(s, 2), pedal_max=_r(rows.max_in("pedal_pct", t_start, t_end)),
-                      full_throttle=full)
+                      full_throttle=full, source=source)
 
     n = len(vs)
     for a in range(n - 1):                                   # from a stop
@@ -174,10 +206,10 @@ def _runs(rows, ts, vs):
                     f = (target - dist) / seg
                     t_x, v_x = prev_t + f * (ts[j] - prev_t), prev_v + f * (vs[j] - prev_v)
                     s, trap = t_x - t_start, v_x / KPH_PER_MPH
-                    if rows.hard_share(t_start, t_x) >= 0.5:        # only real runs: every light has an 1/8 mile
+                    if rows.hard_share(t_start, t_x) >= 0.5 and unbroken(t_start, t_x):   # every light has an 1/8 mile
                         keep(("distance", miles), _point(
-                            "distance", t_start, t_x, f"{label} in {s:.1f} s at {trap:.0f} mph",
-                            miles=miles, s=_r(s, 2), trap_mph=_r(trap), full_throttle=True))
+                            "distance", t_start, t_x, f"{label} in {s:.1f} s at {trap:.0f} mph{tag}",
+                            miles=miles, s=_r(s, 2), trap_mph=_r(trap), full_throttle=True, source=source))
             dist += seg
             for lo, hi in RUNS:
                 target = hi * KPH_PER_MPH
@@ -203,7 +235,7 @@ def _runs(rows, ts, vs):
                     break
                 top = max(top, vs[j])
             i = j + 1
-    return [best[k] for k in sorted(best, key=lambda k: (isinstance(k[0], str), k))]
+    return best
 
 
 # ---------- braking and quick speed changes ----------
@@ -234,7 +266,91 @@ def _brake_points(ts, vs, brakes):
         a, b = vs[i] / KPH_PER_MPH, vs[j] / KPH_PER_MPH
         g = rate * KPH_PER_MPH / 3.6 / G
         pts.append(_point("hard_brake", ts[i], ts[j], f"Hard braking {a:.0f}→{b:.0f} mph, {g:.2f} g",
-                          from_mph=_r(a), to_mph=_r(b), peak_g=_r(g, 2)))
+                          from_mph=_r(a), to_mph=_r(b), peak_g=_r(g, 2), source="speed"))
+    return pts
+
+
+def _smooth(ts, vs, window=G_WINDOW_S):
+    """Each reading averaged with the others within window/2 of it."""
+    pre = [0.0]
+    for v in vs:
+        pre.append(pre[-1] + v)
+    out = []
+    for t in ts:
+        a, b = bisect.bisect_left(ts, t - window / 2), bisect.bisect_right(ts, t + window / 2)
+        out.append((pre[b] - pre[a]) / (b - a))
+    return out
+
+
+def _speed_at(ts, vs, t):
+    """The car's speed (mph) at time t, or None."""
+    if not ts:
+        return None
+    k = min(bisect.bisect_left(ts, t), len(ts) - 1)
+    return vs[k] / KPH_PER_MPH
+
+
+def _braking(d, ts, vs, brakes):
+    """Hard-braking points and their count. Where the motion sensor was recording, braking of
+    0.36 g or more (over half a second) by it; elsewhere, by the speed readings."""
+    its, ig = d.samples["accel_fwd_g"]
+    if not its:
+        return _brake_points(ts, vs, brakes), len(brakes)
+    its = list(its)
+    sm = _smooth(its, list(ig))
+    events = []                                              # [t0, t1, peak g]
+    for t, g in zip(its, sm):
+        if g > -IMU_HARD_G:
+            continue
+        if events and t - events[-1][1] <= 0.5:
+            events[-1][1], events[-1][2] = t, max(events[-1][2], -g)
+        else:
+            events.append([t, t, -g])
+
+    def covered(t0, t1):                                     # the sensor was recording then
+        return bisect.bisect_left(its, t0) < bisect.bisect_right(its, t1)
+
+    kept = [b for b in brakes if not covered(ts[b[0]], ts[b[1]])]
+    pts = _brake_points(ts, vs, kept)
+    for t0, t1, g in events:
+        a, b = _speed_at(ts, vs, t0), _speed_at(ts, vs, t1)
+        speeds = f" {a:.0f}→{b:.0f} mph," if a is not None and b is not None else ""
+        pts.append(_point("hard_brake", t0, t1, f"Hard braking{speeds} {g:.2f} g",
+                          from_mph=_r(a), to_mph=_r(b), peak_g=_r(g, 2), source="imu"))
+    return pts, len(kept) + len(events)
+
+
+def _g_peaks(d, ts, vs):
+    """The drive's hardest braking, acceleration and cornering (each averaged over half a second),
+    and its biggest bump (one row), from the motion sensor."""
+    pts = []
+
+    def add(what, t, g, text):
+        mph = _speed_at(ts, vs, t)
+        at = f" at {mph:.0f} mph" if mph is not None else ""
+        pts.append(_point("g_peak", t, t, f"{text} {abs(g):.2f} g{at}", what=what, g=_r(abs(g), 2), mph=_r(mph)))
+
+    fts, fg = d.samples["accel_fwd_g"]
+    if fts:
+        fts, sm = list(fts), _smooth(list(fts), list(fg))
+        k = min(range(len(sm)), key=sm.__getitem__)
+        if -sm[k] >= G_MIN:
+            add("braking", fts[k], sm[k], "Hardest braking")
+        k = max(range(len(sm)), key=sm.__getitem__)
+        if sm[k] >= G_MIN:
+            add("launch", fts[k], sm[k], "Hardest acceleration")
+    sts, sg = d.samples["accel_side_g"]
+    if sts:
+        sts, sm = list(sts), _smooth(list(sts), list(sg))
+        k = max(range(len(sm)), key=lambda k: abs(sm[k]))
+        if abs(sm[k]) >= G_MIN:
+            side = "left" if sm[k] > 0 else "right"
+            add("cornering", sts[k], sm[k], f"Hardest cornering, turning {side},")
+    uts, ug = d.samples["accel_up_g"]
+    if uts:
+        k = max(range(len(ug)), key=lambda k: abs(ug[k]))
+        if abs(ug[k]) >= G_MIN:
+            add("bump", uts[k], ug[k], "Biggest bump")
     return pts
 
 
@@ -385,7 +501,7 @@ def _from_meta(meta):
 
 # ---------- the trip ----------
 
-def _trip(rows, ts, vs, start, brakes, accels):
+def _trip(rows, ts, vs, start, n_brakes, n_accels):
     t, rpm, spd = rows.t, rows.col("rpm"), rows.col("speed_kph")
     running = moving = idle = hard = 0.0
     for k in range(1, rows.n):
@@ -419,10 +535,33 @@ def _trip(rows, ts, vs, start, brakes, accels):
         "avg_moving_kph": _r(km / (moving / 3600)) if moving > 0 else None,
         "top_speed_kph": _r(max(vs)) if vs else None,
         "max_rpm": _r(max((x for x in rpm if x == x), default=None), 0),
-        "full_throttle_s": _r(hard), "rapid_accels": len(accels), "hard_brakes": len(brakes),
+        "full_throttle_s": _r(hard), "rapid_accels": n_accels, "hard_brakes": n_brakes,
         "fuel_l": _fuel(rows), "start_coolant_c": _r(start_c), "ambient_c": _r(ambient),
         "iat_rise_c": _r(max(rise)) if rise else None,
     }
+
+
+def _sensor_trip(d):
+    """Altitude, climb, the speedometer's error and the GPS's reception (None without a GPS)."""
+    out = dict.fromkeys(SENSOR_TRIP)
+    if "gps_speed_kph" in (d.cols or []) and d.n:
+        out["gps_fix_pct"] = _r(100 * d.gps_rows / d.n)
+    alts = list(d.samples["gps_alt_m"][1])
+    if alts:
+        climb, ref = 0.0, alts[0]
+        for a in alts:
+            if a - ref >= CLIMB_STEP_M:
+                climb, ref = climb + a - ref, a
+            elif ref - a >= CLIMB_STEP_M:
+                ref = a
+        out.update(climb_m=_r(climb, 0), alt_min_m=_r(min(alts)), alt_max_m=_r(max(alts)))
+    gts, gvs = d.samples["gps_speed_kph"]
+    obd = dict(zip(d.speed_samples[0], d.speed_samples[1]))
+    errors = [(obd[gts[i]] - gvs[i]) / gvs[i] * 100 for i in range(1, len(gts))
+              if gvs[i] >= SPEEDO_MIN_KPH and abs(gvs[i] - gvs[i - 1]) <= 0.5 and gts[i] in obd]
+    if len(errors) >= SPEEDO_MIN_PAIRS:
+        out["speedo_error_pct"] = _r(statistics.median(errors))
+    return out
 
 
 def _fuel(rows):
@@ -449,15 +588,18 @@ def analyze_drive(d, meta=None, drive_id=None):
         raise ValueError("no rows")
     rows = _Rows(d)
     ts, vs = list(d.speed_samples[0]), list(d.speed_samples[1])
+    gts, gvs = (list(x) for x in d.samples["gps_speed_kph"])
     events = d.events()
     start = _first_running(rows)
     brakes, accels = _jerks(ts, vs)
+    brake_points, n_brakes = _braking(d, ts, vs, brakes)
     points = [p for p in (_warmup(rows, start), _battery(rows, start)) if p]
-    points += _runs(rows, ts, vs) + _pulls(rows, events) + _brake_points(ts, vs, brakes)
+    points += _runs(rows, ts, vs, gts, gvs) + _pulls(rows, events) + brake_points + _g_peaks(d, ts, vs)
     points += _facts(rows, ts, vs) + _warnings(events) + _from_meta(meta)
     points.sort(key=lambda p: (p["t0"] is None, p["t0"] or 0.0, KINDS.index(p["kind"])))
-    return {"version": VERSION, "drive": drive_id, "trip": _trip(rows, ts, vs, start, brakes, accels),
-            "points": points[:MAX_POINTS]}
+    trip = _trip(rows, ts, vs, start, n_brakes, len(accels))
+    trip.update(_sensor_trip(d))
+    return {"version": VERSION, "drive": drive_id, "trip": trip, "points": points[:MAX_POINTS]}
 
 
 def analyze_text(text, meta=None, drive_id=None):

@@ -9,7 +9,8 @@ from ._plot import short_label
 
 KINDS = {                      # carpi_poi.KINDS
     "warmup": "Warm-up", "battery": "Battery at start", "accel": "Acceleration", "distance": "Distance run",
-    "pull": "Full-throttle pull", "hard_brake": "Hard braking", "top_speed": "Top speed", "peak_boost": "Peak boost",
+    "pull": "Full-throttle pull", "hard_brake": "Hard braking", "g_peak": "G-force", "top_speed": "Top speed",
+    "peak_boost": "Peak boost",
     "timing_dip": "Timing dip", "lean_boost": "Lean under boost", "low_volts": "Low voltage",
     "high_trim": "High fuel trim", "long_idle": "Long idle", "codes": "Trouble codes", "misfires": "Misfires",
     "power": "Pi power",
@@ -53,7 +54,8 @@ def bests(rows):
                       else (p["v"].get("from_mph"), p["v"].get("to_mph")) == key)]
         if found:
             s, did, when, p = min(found, key=lambda f: f[0])
-            add(label, f"{s:.1f} s" + (", full throttle" if p["v"].get("full_throttle") else ""), did, when, p)
+            add(label, f"{s:.1f} s" + (", full throttle" if p["v"].get("full_throttle") else "")
+                + (" (GPS)" if p["v"].get("source") == "gps" else ""), did, when, p)
 
     def record(label, kind, key, fmt, pick=max):
         found = [(p["v"][key], did, when, p) for did, when, _, doc in rows for p in _points(doc)
@@ -66,6 +68,14 @@ def bests(rows):
     record("Highest rpm (full throttle)", "pull", "rpm_max", lambda v: f"{v:,.0f} rpm")
     record("Peak boost", "peak_boost", "psi", lambda v: f"{v:.1f} psi")
     record("Quickest cold-start warm-up", "warmup", "minutes", lambda v: f"{v:.1f} min", pick=min)
+    for what, label in (("braking", "Hardest braking"), ("launch", "Hardest acceleration"),
+                        ("cornering", "Hardest cornering")):
+        found = [(p["v"]["g"], did, when, p) for did, when, _, doc in rows for p in _points(doc)
+                 if p.get("kind") == "g_peak" and (p.get("v") or {}).get("what") == what
+                 and isinstance(p["v"].get("g"), (int, float))]
+        if found:
+            g, did, when, p = max(found, key=lambda f: f[0])
+            add(label, f"{g:.2f} g", did, when, p)
     economy = []
     for did, when, _, doc in rows:
         trip = (doc or {}).get("trip") or {}

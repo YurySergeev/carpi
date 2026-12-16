@@ -1,0 +1,6 @@
+# CarPi (pi-setup/install.sh): the USB GPS and the PiRTC clock chip.
+# The Adafruit Ultimate GPS with USB talks through a CP2102N USB-serial chip: a fixed name for it
+# (the port itself stays group dialout, which carpi is in).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", SYMLINK+="carpi-gps"
+# The logger reads the PiRTC at start-up to set the clock (writing it also needs CAP_SYS_TIME).
+SUBSYSTEM=="rtc", KERNEL=="rtc0", GROUP="carpi", MODE="0660"

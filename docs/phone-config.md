@@ -4,12 +4,13 @@ After the phone connects, the page opens on a **Dashboard** tab. A **Live** tab 
 
 ## Dashboard
 
-The page asks the Pi for `status` every 2 seconds while it's open and in front. Three cards:
+The page asks the Pi for `status` every 2 seconds while it's open and in front. Three cards, and a fourth when the logger reports the optional GPS and motion sensor:
 
 | Card | What it shows | Where it comes from |
 | --- | --- | --- |
 | **Bluetooth** | Live, not responding (no reply for 8 s), or disconnected; time since the last reply; round-trip time of the last request | The page itself |
 | **Car and OBD-II** | Whether the Pi is plugged in and the car is awake, what the logger is doing, CAN controller state, frames per second, the current drive (length, rows, file), preset, tag and upload status | `carpi_system.py` (can0), the logger's `/run/carpi/status.json` and `carpi_sync.py`'s `/run/carpi/sync.json` |
+| **GPS and motion sensor** | The GPS's fix (satellites, HDOP) or "searching", whether the motion sensor is aligned to the car yet, and where the Pi's time came from (internet, GPS, phone, clock chip). Never the position. | The logger's `/run/carpi/status.json` (`sensors`, `carpi_sensors.py`) |
 | **Raspberry Pi** | CPU temperature, CPU load, clock speed, memory, SD card space, uptime, and under-voltage / throttling flags | `carpi_system.py` (`/proc`, `/sys`) |
 
 **How "plugged in" is decided.** The Pi only has power while the ignition is on, and with the ignition on the car's gateway sends a keep-alive frame on CAN about twice a second, even when the engine is off. `carpi_system.py` watches the kernel's receive counter for can0 (`/sys/class/net/can0/statistics/rx_packets`). Frames in the last 5 seconds means the OBD-II cable is in and the car is awake. No frames means the cable is out, or the car is asleep (only possible on bench power). It never opens a CAN socket, so it can't send anything to the car and works even while the logger is stopped.
@@ -32,6 +33,7 @@ Try it without the car at `https://yurysergeev.github.io/carpi/config/?demo`, or
 The **Live** tab shows the latest reading of the values you pick, refreshed about twice a second while the tab is on screen.
 
 - **Values.** The chips list only what the active preset is collecting on this car, plus two worked-out values: **Boost** in psi (actual boost minus barometric pressure) and **Total fuel trim** (short + long). To watch something else live, add it to the preset on the Logging tab. Picking values here never changes what's logged.
+- **GPS and motion sensor.** When they're plugged in, the chips also offer GPS speed, altitude, heading and satellites (once the GPS reports), and, once the motion sensor is aligned, a **G-meter**, forward and sideways g, peak g and turning rate. The G-meter tile draws a dot for the g-force right now (up: speeding up; down: braking; left and right: turns), its last 5 seconds as a trail, and the highest g since the page opened as a dashed ring, with rings at 0.5 g and 1 g. Altitude follows the mph/km/h switch (feet or metres).
 - **Tiles.** A big number, its unit and, in the corner, how old the reading is. Values the preset reads less often show a larger age. A reading older than 5 seconds is greyed out. Tap a tile for a line of its last 60 seconds with the min and max; the line builds up from when the tab opens.
 - **Units.** °C/°F and mph/km/h, remembered on the phone.
 - **Warm-up card.** For cold starts: a stage, one line of advice, oil and coolant temperature, and a rough "full power in ~N min" from how fast the temperature rose over the last minute. Tap its header to collapse or expand it at any time; the phone remembers your choice. With no choice saved, it collapses by itself once the engine is warm.
@@ -85,7 +87,7 @@ The **Settings** tab controls the Pi itself over the same Bluetooth link. Becaus
   - The password goes over the encrypted link straight to NetworkManager. It's never logged, never sent back, and the page wipes the field as soon as it's sent.
 - **This Pi.** Hostname and IP addresses, with **Copy SSH command** (handy on the hotspot, where the address changes), the time zone and the clock's state.
   - Drive folders and file names use the Pi's local time, so on connect the page switches the Pi to the phone's time zone if they differ, with a toast. The logger picks it up at the start of the next drive.
-  - The Pi has no battery-backed clock. When it hasn't synced over the internet, the page offers the phone's time automatically on connect, and **Sync clock from phone** does it by hand.
+  - Without the optional PiRTC clock chip, the Pi has no battery-backed clock. When it hasn't synced over the internet (or set itself from the GPS), the page offers the phone's time automatically on connect, and **Sync clock from phone** does it by hand. The clock line says where the time came from: the internet, the GPS, this phone, or the clock chip.
   - The Pi only accepts a phone time that's later than its own, and less than a year later.
   - Drives logged after that get correct times (`clock_ok` = 1). A drive already running records its corrected start (`start_corrected`).
 - **Uploads.** Finished drives go to a private GitHub repo over whatever internet the Pi has, and from there to the public [analyzer](https://carpi-analyzer.onrender.com). The card shows the last result ("Backed up 3 min ago · nothing waiting", "Waiting for internet · 2 drives to upload · next try in about 1 min", "Failed: …").

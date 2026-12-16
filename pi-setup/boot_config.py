@@ -7,7 +7,8 @@ boot_config.py - the headless firmware settings in /boot/firmware/config.txt (pi
     python3 boot_config.py check  /boot/firmware/config.txt   # exit 0 if applied
 
 tune: comments out the display driver (dtoverlay=vc4-kms-v3d) as "#carpi# ..." and appends one
-marked block (audio, camera and display auto-detect off, no splash screen, no boot delay). Nothing
+marked block (audio, camera and display auto-detect off, no splash screen, no boot delay; the two
+I2C buses and the PiRTC clock chip, harmless when nothing is plugged in). Nothing
 else in the file changes, and untune restores it exactly. Before writing, it checks that the CAN
 HAT's lines (dtparam=spi=on, the mcp2515-can0 overlay) are active and stay active; if not, it
 writes nothing. A bad config.txt can stop the Pi from booting: the first tune keeps the original
@@ -22,7 +23,11 @@ MARK = "#carpi# "
 BEGIN = "# >>> carpi boot tuning (pi-setup/boot.sh adds this; pi-setup/uninstall.sh removes it)"
 END = "# <<< carpi boot tuning"
 BLOCK = [BEGIN, "[all]", "dtparam=audio=off", "camera_auto_detect=0", "display_auto_detect=0",
-         "disable_splash=1", "boot_delay=0", END]
+         "disable_splash=1", "boot_delay=0",
+         "dtparam=i2c_arm=on",              # I2C bus 1 (pins 3/5): the PiRTC clock chip
+         "dtoverlay=i2c-rtc,pcf8523",       # the PiRTC as /dev/rtc0 (carpi_clock.py)
+         "dtoverlay=i2c6",                  # I2C bus 6 (pins 15/16): the motion sensor (carpi_imu.py)
+         END]
 DISPLAY_DRIVER = "dtoverlay=vc4-kms-v3d"
 CAN_LINES = ("dtparam=spi=on", "dtoverlay=mcp2515-can0")     # exact line / line prefix
 

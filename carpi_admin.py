@@ -5,11 +5,12 @@ Power goes through systemd-logind (`systemctl poweroff` / `reboot` as the user c
 pi-setup/50-carpi.rules (polkit) allows without a password. power() only returns the action:
 carpi_ble.py runs it a couple of seconds after the reply has reached the phone.
 
-The Pi has no battery-backed clock, so after a power cut it starts with a stale time until it
-syncs over the internet. When it hasn't synced, the phone page sends its own time; set_clock()
-uses it only if it's later than the Pi's (a restored clock is always behind) and less than a year
-later. That needs CAP_SYS_TIME, which systemd/carpi-ble.service grants. A marker in /run/carpi
-tells the logger the clock is now trustworthy (clock_ok).
+Without the PiRTC fitted, the Pi starts after a power cut with a stale time until it syncs over
+the internet or the logger sets it from the GPS (carpi_clock.py). When neither has, the phone page
+sends its own time; set_clock() uses it only if it's later than the Pi's (a restored clock is
+always behind) and less than a year later. That needs CAP_SYS_TIME, which
+systemd/carpi-ble.service grants. A marker in /run/carpi tells the logger the clock is now
+trustworthy (clock_ok); the logger then writes it to the PiRTC too.
 
 Drive names and times are in the Pi's local time, so the phone page also sends its time zone and
 set_zone() switches the Pi to it through systemd-timedated (`timedatectl set-timezone`), which the
@@ -22,6 +23,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import carpi_clock
 import carpi_net
 
 SYNCED = Path("/run/systemd/timesync/synchronized")    # exists once NTP has set the clock
@@ -39,17 +41,19 @@ def _clock_settime(t):
 
 class Admin:
     def __init__(self, run=subprocess.run, now=time.time, set_time=_clock_settime,
-                 synced=SYNCED, marker=MARKER, zoneinfo=ZONEINFO):
+                 synced=SYNCED, marker=MARKER, zoneinfo=ZONEINFO, gps=carpi_clock.FROM_GPS,
+                 rtc=carpi_clock.FROM_RTC):
         self.run = run
         self.now = now
         self.set_time = set_time
         self.synced = Path(synced)
         self.marker = Path(marker)
         self.zoneinfo = Path(zoneinfo)
+        self.gps, self.rtc = Path(gps), Path(rtc)       # the logger set it from the GPS / the PiRTC
 
     def clock_status(self):
         synced = self.synced.exists()
-        source = "ntp" if synced else "phone" if self.marker.exists() else "none"
+        source = carpi_clock.source(self.synced, self.gps, self.marker, self.rtc)
         return {"synced": synced, "source": source, "pi_time_ms": int(self.now() * 1000),
                 "zone": self.time_zone()}
 
@@ -60,6 +64,8 @@ class Admin:
         reason = None
         if self.synced.exists():
             reason = "already synced from the internet"
+        elif self.gps.exists():
+            reason = "already set from the GPS"
         elif phone <= pi + MIN_AHEAD_S:
             reason = "the Pi's clock is already ahead of the phone"
         elif phone - pi > MAX_AHEAD_S:

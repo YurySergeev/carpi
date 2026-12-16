@@ -40,6 +40,16 @@ CHANNELS = {
     "baro_kpa": ("Barometric pressure", "kPa", 1),
     "fuel_pct": ("Fuel level", "%", 10),
     "run_time_s": ("Engine run time", "s", 60),
+    "gps_speed_kph": ("GPS speed", "km/h", 10),
+    "gps_alt_m": ("GPS altitude", "m", 20),
+    "gps_heading_deg": ("GPS heading", "°", 45),
+    "gps_sats": ("GPS satellites", "", 1),
+    "gps_hdop": ("GPS HDOP", "", 0.5),
+    "accel_fwd_g": ("Acceleration forward", "g", 0.1),
+    "accel_side_g": ("Acceleration left", "g", 0.1),
+    "accel_up_g": ("Acceleration up", "g", 0.1),
+    "accel_peak_g": ("Peak horizontal g", "g", 0.1),
+    "yaw_dps": ("Turning rate (left +)", "°/s", 5),
 }
 
 DERIVED = {}   # name -> dict(fn, label, unit, step)

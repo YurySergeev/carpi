@@ -56,3 +56,14 @@ def test_points_of_interest_travel_with_their_drives(logs):
     files = bundle()
     assert "poi/2026-09-26/drive-223818.json" in files
     assert not any("231349" in f for f in files)              # a private drive's points stay behind too
+
+
+def test_gps_tracks_are_never_published(logs):
+    track = logs / "gps" / "2026-09-26" / "track-223818.csv"
+    track.parent.mkdir(parents=True)
+    track.write_text("elapsed_s,lat,lon,alt_m,kph,heading_deg,sats,hdop\n1.0,41.5,-81.5,300,36,90,9,0.8\n")
+    assert publish.build([], [], dirs=[logs]) == 2                 # still just the two drives
+    files = bundle()
+    assert not any("gps" in f or "track" in f for f in files)
+    everything = [p for p in publish.BUILD.rglob("*") if p.is_file()]
+    assert not any("41.5,-81.5" in p.read_text(errors="ignore") for p in everything if p.suffix in (".csv", ".json"))

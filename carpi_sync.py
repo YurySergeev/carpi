@@ -34,6 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 import carpi_presets
+import carpi_sensors
 
 REMOTE = "git@github.com:YurySergeev/carpi-data.git"
 KEY = Path("~/.ssh/carpi_data").expanduser()
@@ -224,6 +225,14 @@ def push(logs, env):
     git(logs, "push", "-q", "origin", "main", env=env, timeout=300)
 
 
+def _other_message(staged):
+    """The commit message when no drive is in it: points of interest and/or GPS tracks."""
+    what = [w for w, folder in (("points of interest", "poi/"), ("GPS tracks", "gps/"))
+            if any(n.startswith(folder) for n in staged)] or ["files"]
+    text = " and ".join(what)
+    return f"{text[0].upper()}{text[1:]} from the Pi"
+
+
 def sync_once(logs, remote, env, current=None, check_online=reach):
     """One upload. Returns {state: ok|waiting|failed, uploaded, waiting, error}."""
     logs = Path(logs)
@@ -238,11 +247,12 @@ def sync_once(logs, remote, env, current=None, check_online=reach):
     git(logs, "add", "-A", env=env)
     if current:
         stem = current[:-len(".csv")] if current.endswith(".csv") else current
-        git(logs, "reset", "-q", "--", f"{stem}.csv", f"{stem}.json", env=env, check=False)
+        track = carpi_sensors.track_path(Path(), Path(f"{stem}.csv")).as_posix()     # its GPS track too
+        git(logs, "reset", "-q", "--", f"{stem}.csv", f"{stem}.json", track, env=env, check=False)
     staged = git(logs, "diff", "--cached", "--name-only", env=env).stdout.split()
     uploaded = {m.group(1) for m in map(DRIVE_FILE.fullmatch, staged) if m}
     if staged:
-        message = f"{len(uploaded)} drive(s) from the Pi" if uploaded else "Points of interest from the Pi"
+        message = f"{len(uploaded)} drive(s) from the Pi" if uploaded else _other_message(staged)
         git(logs, *AUTHOR, "commit", "-q", "-m", message, env=env)
         push(logs, env)
     return {"state": "ok", "uploaded": len(uploaded), "waiting": len(pending(logs, env, current)), "error": None}

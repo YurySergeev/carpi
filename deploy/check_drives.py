@@ -2,14 +2,18 @@
 """check_drives.py FOLDER: the safety check carpi-data's workflow runs before publishing.
 
 Exit 0 if every file in FOLDER is a plausible CarPi drive, a drive's points of interest
-(poi/<drive>.json, carpi_poi.py), or one of the repo's own three files,
-otherwise print each problem and exit 1, so nothing gets published and the last good analyzer
-stays up. The Pi's key can only write carpi-data; this check is what keeps anything that isn't a
+(poi/<drive>.json, carpi_poi.py), a drive's GPS track (gps/<day>/track-HHMMSS.csv,
+carpi_sensors.py) or one of the repo's own three files, otherwise print each problem and exit 1,
+so nothing gets published and the last good analyzer stays up.
+
+Positions (latitude / longitude) are allowed only in a track, with exactly the track's columns:
+a drive CSV with a column that could hold one fails, and so does a point of interest with such
+a key. carpi-data is private; deploy/publish.py never copies gps/. The Pi's key can only write carpi-data; this check is what keeps anything that isn't a
 drive (a page, a script, a link to some other file) away from the public analyzer.
 
 A cut-off last line or NUL padding at the end of a CSV passes: that's normal power-cut damage.
 
-Standard library + carpi_presets only.
+Standard library + carpi_presets and carpi_sensors only.
 """
 import csv
 import io
@@ -21,13 +25,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import carpi_presets  # noqa: E402
+import carpi_sensors  # noqa: E402
 
 REPO_FILES = {"README.md", ".gitignore", ".github/workflows/publish.yml"}
 DRIVE = re.compile(r"\d{4}-\d{2}-\d{2}/drive-\d{6}(-\d+)?\.(csv|json)")
 LEGACY = re.compile(r"drive-\d{4}-\d{2}-\d{2}_\d{6}\.(csv|json)")
 POI = re.compile(r"poi/(\d{4}-\d{2}-\d{2}/drive-\d{6}(?:-\d+)?|drive-\d{4}-\d{2}-\d{2}_\d{6})\.json")
+TRACK = re.compile(r"gps/\d{4}-\d{2}-\d{2}/track-\d{6}(-\d+)?\.csv")
+TRACK_COLUMNS = list(carpi_sensors.TRACK_COLUMNS)
 MAX_CSV, MAX_JSON = 20_000_000, 64_000
-COLUMNS = {"time", "elapsed_s", "clock_ok"} | {c for *_, cols in carpi_presets.CATALOG.values() for c in cols}
+COLUMNS = ({"time", "elapsed_s", "clock_ok"} | {c for *_, cols in carpi_presets.CATALOG.values() for c in cols}
+           | set(carpi_sensors.COLUMNS))
+assert not any(carpi_sensors.is_position(c) for c in COLUMNS), "a drive column could hold a position"
 TIME = re.compile(r"[0-9T:.+\- ]{1,32}")                 # 2026-09-25T22:38:18.173
 OFFSET = re.compile(r"[+-]\d\d:\d\d")
 SHORT, LONG = 16, 200
@@ -95,12 +104,13 @@ def _car(v):
 
 
 # A drive's points of interest (poi/<drive>.json, carpi_poi.py; tests keep the names the same)
-POI_KINDS = {"warmup", "battery", "accel", "distance", "pull", "hard_brake", "top_speed", "peak_boost",
+POI_KINDS = {"warmup", "battery", "accel", "distance", "pull", "hard_brake", "g_peak", "top_speed", "peak_boost",
              "timing_dip", "lean_boost", "low_volts", "high_trim", "long_idle", "codes", "misfires", "power"}
 POI_LEVELS = {"info", "warn", "crit"}
 POI_TRIP = {"duration_s", "running_s", "moving_s", "idle_s", "efficiency_pct", "distance_km", "stops",
             "avg_moving_kph", "top_speed_kph", "max_rpm", "full_throttle_s", "rapid_accels", "hard_brakes",
-            "fuel_l", "start_coolant_c", "ambient_c", "iat_rise_c"}
+            "fuel_l", "start_coolant_c", "ambient_c", "iat_rise_c",
+            "climb_m", "alt_min_m", "alt_max_m", "speedo_error_pct", "gps_fix_pct"}
 
 
 def _poi_value(v):
@@ -115,7 +125,8 @@ def _poi_point(p):
             and all(p[k] is None or _number(p[k]) for k in ("t0", "t1"))
             and isinstance(p["text"], str) and len(p["text"]) <= LONG
             and isinstance(p["v"], dict) and len(p["v"]) <= 24
-            and all(isinstance(k, str) and len(k) <= SHORT and _poi_value(x) for k, x in p["v"].items()))
+            and all(isinstance(k, str) and len(k) <= SHORT and not carpi_sensors.is_position(k) and _poi_value(x)
+                    for k, x in p["v"].items()))
 
 
 def check_poi(data, drive_id):
@@ -147,6 +158,28 @@ def check_poi(data, drive_id):
     return None
 
 
+# The sensor records (carpi_sensors.Sensors.meta): the clock's source, GPS reception, the motion
+# sensor's alignment (unit vectors in its own axes; never a position).
+CLOCK_SOURCES = {"ntp", "gps", "phone", "rtc", "none"}
+GPS_NUMBERS = {"first_fix_s", "fix_pct", "sats_max", "hdop_median"}
+
+
+def _gps(v):
+    return isinstance(v, dict) and set(v) <= GPS_NUMBERS and all(x is None or _number(x) for x in v.values())
+
+
+def _vector(v):
+    return v is None or (isinstance(v, list) and len(v) == 3 and all(_number(x) and abs(x) <= 1.01 for x in v))
+
+
+def _imu(v):
+    return (isinstance(v, dict) and set(v) <= {"aligned", "aligned_at_s", "up", "forward", "source"}
+            and isinstance(v.get("aligned", False), bool)
+            and (v.get("aligned_at_s") is None or _number(v["aligned_at_s"]))
+            and _vector(v.get("up")) and _vector(v.get("forward"))
+            and v.get("source") in (None, "saved", "this drive"))
+
+
 META = {                       # key -> check; anything else in a drive's .json fails
     "start": _text, "end": _text, "start_corrected": _text, "tag": _text, "follows": _text,
     "request_id": lambda v: _text(v, SHORT), "ended_by": lambda v: _text(v, SHORT),
@@ -159,6 +192,9 @@ META = {                       # key -> check; anything else in a drive's .json 
                and all(_text(k, SHORT) and _number(w) for k, w in v.items()),
     "pi": _pi,
     "car": _car,
+    "clock": lambda v: v in CLOCK_SOURCES,
+    "gps": _gps,
+    "imu": _imu,
 }
 
 
@@ -178,6 +214,8 @@ def check_csv(data):
     if not header:
         return "empty"
     for name in header:
+        if carpi_sensors.is_position(name):
+            return f"a position column {name[:40]!r} (positions belong only in the private gps/ track)"
         if name not in COLUMNS:
             return f"unknown column {name[:40]!r}"
     if len(set(header)) != len(header):
@@ -198,6 +236,43 @@ def check_csv(data):
                 ok = False
             if not ok:
                 return f"line {n}: {name} isn't a number"
+    return None
+
+
+def check_track(data):
+    """The first problem in a GPS track, or None: exactly the track's columns, numbers only,
+    latitudes and longitudes in range."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "not UTF-8 text"
+    text = text.rstrip("\x00")
+    if "\x00" in text:
+        return "NUL bytes inside the file"
+    if text and not text.endswith("\n"):
+        text = text[:text.rfind("\n") + 1]                   # drop a line cut off by a power cut
+    rows = csv.reader(io.StringIO(text, newline=""))
+    header = next(rows, None)
+    if not header:
+        return "empty"
+    if header != TRACK_COLUMNS:
+        return "not the track's columns"
+    limits = {"lat": 90.0, "lon": 180.0}
+    for n, row in enumerate(rows, start=2):
+        if len(row) > len(header):
+            return f"line {n}: more values than columns"
+        for name, value in zip(header, row):
+            if not value:
+                continue
+            try:
+                x = float(value)
+                ok = math.isfinite(x)
+            except ValueError:
+                ok = False
+            if not ok:
+                return f"line {n}: {name} isn't a number"
+            if name in limits and abs(x) > limits[name]:
+                return f"line {n}: {name} out of range"
     return None
 
 
@@ -236,6 +311,12 @@ def problems(root):
         if poi:
             size = path.stat().st_size
             problem = f"too big ({size:,} bytes)" if size > MAX_JSON else check_poi(path.read_bytes(), poi.group(1))
+            if problem:
+                found.append(f"{rel}: {problem}")
+            continue
+        if TRACK.fullmatch(rel):
+            size = path.stat().st_size
+            problem = f"too big ({size:,} bytes)" if size > MAX_CSV else check_track(path.read_bytes())
             if problem:
                 found.append(f"{rel}: {problem}")
             continue

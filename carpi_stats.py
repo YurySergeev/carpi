@@ -27,6 +27,10 @@ SETTLE_S = 0.5
 SHIFT_PAD_S = 0.4
 KPA_PER_PSI = 6.895
 NOT_DATA = ("time", "elapsed_s", "clock_ok")
+# Columns whose real readings (not the forward-filled values) are kept as (elapsed_s, value) pairs:
+# carpi_poi times runs on speed, and a lost GPS fix or an unplugged sensor must not repeat its last value.
+SAMPLED = ("speed_kph", "gps_speed_kph", "gps_alt_m", "accel_fwd_g", "accel_side_g", "accel_up_g")
+GOOD_FIX = (6, 2.5)        # GPS speed counts only with at least 6 satellites and an HDOP of 2.5 or less
 DERIVED = ("boost_psi", "trim_total", "lambda_err", "rail_bar")
 
 # column -> (label, unit, map step): carpi_app/channels.py CHANNELS, then the derived values
@@ -58,6 +62,16 @@ COLUMNS = {
     "baro_kpa": ("Barometric pressure", "kPa", 1),
     "fuel_pct": ("Fuel level", "%", 10),
     "run_time_s": ("Engine run time", "s", 60),
+    "gps_speed_kph": ("GPS speed", "km/h", 10),
+    "gps_alt_m": ("GPS altitude", "m", 20),
+    "gps_heading_deg": ("GPS heading", "°", 45),
+    "gps_sats": ("GPS satellites", "", 1),
+    "gps_hdop": ("GPS HDOP", "", 0.5),
+    "accel_fwd_g": ("Acceleration forward", "g", 0.1),
+    "accel_side_g": ("Acceleration left", "g", 0.1),
+    "accel_up_g": ("Acceleration up", "g", 0.1),
+    "accel_peak_g": ("Peak horizontal g", "g", 0.1),
+    "yaw_dps": ("Turning rate (left +)", "°/s", 5),
     "boost_psi": ("Boost (gauge)", "psi", 2),
     "trim_total": ("Total fuel trim", "%", 2),
     "lambda_err": ("Lambda error (act - cmd)", "", 0.01),
@@ -120,8 +134,11 @@ class Drive:
         self._sum = Summary()
         self._detectors = [Detector(*spec) for spec in DETECTORS]
         self._grids = OrderedDict()        # (x, y, z, filters) -> Grid, newest last
-        self.speed_samples = (array("d"), array("d"))   # (elapsed_s, km/h) of real speed readings (carpi_poi)
-        self._isp = -1
+        self.samples = {c: (array("d"), array("d")) for c in SAMPLED}   # real readings (carpi_poi)
+        self.speed_samples = self.samples["speed_kph"]   # (elapsed_s, km/h) of real speed readings
+        self.gps_rows = 0                  # rows with a GPS fix (any quality)
+        self._isampled = []                # (cell index, its sample arrays) for SAMPLED columns in the file
+        self._ifix = (-1, -1, -1)          # cell index of gps_speed_kph, gps_sats, gps_hdop
 
     # ---- reading ----
 
@@ -155,7 +172,9 @@ class Drive:
                 if c != "time":
                     self.data.setdefault(c, array("d"))
             self._slots = [(i, c, self.data[c]) for i, c in enumerate(self.cols) if c != "time"]
-            self._isp = self.cols.index("speed_kph") if "speed_kph" in self.cols else -1
+            idx = lambda c: self.cols.index(c) if c in self.cols else -1
+            self._isampled = [(idx(c), self.samples[c]) for c in SAMPLED if c != "gps_speed_kph" and idx(c) >= 0]
+            self._ifix = (idx("gps_speed_kph"), idx("gps_sats"), idx("gps_hdop"))
             return
         if len(cells) > len(self.cols):
             return                                     # garbled line
@@ -176,11 +195,24 @@ class Drive:
                     continue
             arr.append(last.get(name, NAN))            # blank or garbled: the last value (ffill)
 
-        if self._isp >= 0 and cells[self._isp]:
-            v = _num(cells[self._isp])
+        t = self.data["elapsed_s"][-1]
+        for i, (ts, vs) in self._isampled:
+            if cells[i]:
+                v = _num(cells[i])
+                if v is not None:
+                    ts.append(t)
+                    vs.append(v)
+        ig, isat, ihd = self._ifix
+        if ig >= 0 and cells[ig]:
+            v = _num(cells[ig])
             if v is not None:
-                self.speed_samples[0].append(self.data["elapsed_s"][-1])
-                self.speed_samples[1].append(v)
+                self.gps_rows += 1
+                sats = _num(cells[isat]) if isat >= 0 else None
+                hdop = _num(cells[ihd]) if ihd >= 0 else None
+                if sats is not None and hdop is not None and sats >= GOOD_FIX[0] and hdop <= GOOD_FIX[1]:
+                    ts, vs = self.samples["gps_speed_kph"]
+                    ts.append(t)
+                    vs.append(v)
 
         def g(c):
             return last.get(c, NAN)

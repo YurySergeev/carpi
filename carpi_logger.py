@@ -22,10 +22,16 @@ Output (default ~/carpi/logs/), one folder per day, e.g. logs/2026-09-26/:
                       they weren't sampled (pandas: df.ffill())
   drive-HHMMSS.json   metadata: tag, supported PIDs, rows, duration. Refreshed every 30 s;
                       "complete": false means power was cut before the drive ended cleanly.
-  The day and time come from the Pi's clock, which has no RTC: until NTP syncs they
+  The day and time come from the Pi's clock: without the PiRTC fitted, until NTP syncs they
   can be off (see clock_ok).
-  clock_ok column     1 once the Pi's clock has synced from the internet. Rows with 0 may have
-                      wrong wall-clock times; elapsed_s is always right.
+  clock_ok column     1 once the Pi's clock can be trusted: synced from the internet, set from the
+                      GPS or the phone, or from a trusted PiRTC (carpi_clock.py; the .json's
+                      "clock" says which). Rows with 0 may have wrong wall-clock times; elapsed_s
+                      is always right.
+GPS and motion sensor (carpi_sensors.py), when plugged in: extra columns (GPS speed, altitude,
+heading, satellites; g-forces in the car's directions once the sensor is aligned, and its raw
+axes). The position goes only into the private track, logs/gps/<day>/track-HHMMSS.csv, once a
+second; never into the drive CSV.
 Tag drives for before/after comparisons by putting one word in ~/carpi/tag.txt
 (e.g. "pre-pcv"). The tag is copied into each new drive's metadata.
 
@@ -51,7 +57,9 @@ from pathlib import Path
 
 import can
 
+import carpi_clock
 import carpi_presets
+import carpi_sensors
 import carpi_sync
 import carpi_system
 
@@ -68,6 +76,12 @@ FSYNC_EVERY = 5.0
 META_EVERY = 30.0      # refresh the .json so a power cut loses at most this much metadata
 CLOCK_SYNCED = Path("/run/systemd/timesync/synchronized")  # exists once NTP has set the clock
 PHONE_CLOCK = Path("/run/carpi/clock_from_phone")          # carpi_admin.py: the phone set the clock
+GPS_CLOCK = carpi_clock.FROM_GPS                           # the logger set it from the GPS
+RTC_CLOCK = carpi_clock.FROM_RTC                           # ... or from the PiRTC at start-up
+RTC_DEV = carpi_clock.RTC_DEV
+RTC_RECORD = carpi_clock.RECORD                            # when CarPi last set the PiRTC
+RTC_KEEP_EVERY = 60.0  # write the PiRTC once the time is good (internet, GPS, phone)
+SENSORS_STATUS_EVERY = 1.0
 STATUS_EVERY = 15.0
 PRESET_CHECK_EVERY = 1.0
 STATUS_FILE_EVERY = 2.0
@@ -123,9 +137,24 @@ PIDS = {
 assert {f"{p:02X}" for p in PIDS} == set(carpi_presets.CATALOG), "PIDS and CATALOG disagree"
 
 
+def clock_source():
+    """Where the time came from: ntp | gps | phone | rtc | none (carpi_clock.py)."""
+    return carpi_clock.source(CLOCK_SYNCED, GPS_CLOCK, PHONE_CLOCK, RTC_CLOCK)
+
+
 def clock_ok():
-    """1 once the wall clock can be trusted: synced over the internet, or set from the phone."""
-    return int(CLOCK_SYNCED.exists() or PHONE_CLOCK.exists())
+    """1 once the wall clock can be trusted: internet, GPS, phone, or a trusted PiRTC."""
+    return int(clock_source() != "none")
+
+
+def make_clock():
+    return carpi_clock.Clock(rtc_dev=RTC_DEV, record=RTC_RECORD, synced=CLOCK_SYNCED, gps=GPS_CLOCK,
+                             phone=PHONE_CLOCK, rtc=RTC_CLOCK, log=log)
+
+
+def make_sensors(clock):
+    """Whatever GPS and motion sensor are plugged in (none on a PC: drives are as before)."""
+    return carpi_sensors.discover(clock, log)
 
 
 def utc_offset(local):
@@ -607,11 +636,13 @@ def save_supported(args, supported):
             log(f"couldn't save {path}: {e}")
 
 
-def log_drive(engine, args, status, follows=None, live=None, up_s=None):
+def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=None):
     """Log one drive (or one segment of it). Returns (how it ended, CSV name or None if nothing
     was saved). Ends on engine silence or, with "preset_change", when the active preset changes.
-    up_s: when the logger came up, in seconds after the kernel started (for the "pi" record)."""
+    up_s: when the logger came up, in seconds after the kernel started (for the "pi" record).
+    sensors: the GPS / motion sensor (carpi_sensors.Sensors); None = none fitted."""
     live = live or LiveFile(None)
+    sensors = sensors or carpi_sensors.Sensors()
     if hasattr(time, "tzset"):          # not on Windows
         time.tzset()                    # a time zone set from the phone applies from this drive on
     started = datetime.now()
@@ -631,6 +662,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
     daydir.mkdir(parents=True, exist_ok=True)
     stem = new_drive_stem(daydir, started)
     csv_path, meta_path = stem.with_suffix(".csv"), stem.with_suffix(".json")
+    columns += sensors.start_drive(carpi_sensors.track_path(Path(args.logdir).expanduser(), csv_path))
     meta = {
         "start": started.isoformat(timespec="seconds"),
         "utc_offset": utc_offset(started),
@@ -653,6 +685,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
     car = CarHealth(engine, supported)
     car.start(time.monotonic())
     meta["car"] = car.block              # same: saved with every .json refresh
+    meta.update(sensors.meta())          # clock source; gps / imu blocks when fitted
     write_meta(meta_path, meta)
     name = f"{daydir.name}/{csv_path.name}"
     log(f"drive started -> {name} (tag '{meta['tag']}', preset '{preset['name']}', "
@@ -661,7 +694,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
     rows, ended_by = 0, "stopped"
     t0 = time.monotonic()
     req0 = engine.requests
-    last_reply = last_sync = last_status = last_meta = last_check = last_live = t0
+    last_reply = last_sync = last_status = last_meta = last_check = last_live = last_sensors = last_rtc = t0
     latest = {}
     seen_at = {}         # column -> when it was last read (monotonic), for the live snapshot
     prev_ok = None       # clock_ok on the previous row
@@ -695,6 +728,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
                         meta["start_corrected"] = (datetime.now() - timedelta(seconds=now - t0)).isoformat(timespec="seconds")
                         write_meta(meta_path, meta)
                     prev_ok = ok
+                    row.update(sensors.row(now, now - t0, row.get("speed_kph", latest.get("speed_kph"))))
                     writer.writerow(row)
                     rows += 1
                     last_reply = now
@@ -719,14 +753,22 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
                 pi.sample(now - t0, now)
                 if car.update(now):
                     status.update(car=car.summary())
+                if now - last_sensors >= SENSORS_STATUS_EVERY:
+                    status.update(sensors=sensors.summary(now))
+                    last_sensors = now
+                if now - last_rtc >= RTC_KEEP_EVERY and sensors.clock is not None:
+                    sensors.clock.keep_rtc()
+                    last_rtc = now
                 if now - last_live >= LIVE_FILE_EVERY:
                     live.logging(name, latest, seen_at)
                     last_live = now
                 if now - last_sync > FSYNC_EVERY:
                     os.fsync(f.fileno())
+                    sensors.fsync()
                     last_sync = now
                 if now - last_meta > META_EVERY:
                     meta.update(rows=rows, duration_s=round(now - t0, 1), complete=False)
+                    meta.update(sensors.meta())
                     write_meta(meta_path, meta)
                     last_meta = now
                 elapsed = now - t0
@@ -743,6 +785,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
         finally:
             live.ended()
             os.fsync(f.fileno())
+            sensors.end_drive()
             duration = round(time.monotonic() - t0, 1)
             if rows == 0:
                 csv_path.unlink(missing_ok=True)
@@ -752,6 +795,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None):
             else:
                 meta.update(end=datetime.now().isoformat(timespec="seconds"),
                             rows=rows, duration_s=duration, complete=True, ended_by=ended_by)
+                meta.update(sensors.meta())
                 write_meta(meta_path, meta)
                 log(f"drive ended ({ended_by}): {rows} rows, {duration} s -> {name}")
     return ended_by, name
@@ -765,15 +809,26 @@ def run(args):
     engine = Engine(bus)
     status = StatusFile(args.status_file)
     live = LiveFile(args.live_file)
+    clock = make_clock()
+    log(f"clock: {clock.at_start()}")    # the PiRTC sets it here if nothing better has
+    sensors = make_sensors(clock)
     tries_left = DETECT_TRIES
     was_quiet = True
     up_s = PiHealth._try(PI.read_uptime_s)   # how long after the kernel started the logger came up
     drives = 0
     log(f"CarPi logger up on {args.channel}; waiting for the car")
-    status.update(force=True, state="waiting", hz=args.hz)
+    status.update(force=True, state="waiting", hz=args.hz, sensors=sensors.summary())
+    last_sensors = last_rtc = time.monotonic()
     try:
         while True:
             rx = engine.recv(1.0)
+            now = time.monotonic()
+            if now - last_sensors >= SENSORS_STATUS_EVERY:
+                status.update(sensors=sensors.summary(now))
+                last_sensors = now
+            if now - last_rtc >= RTC_KEEP_EVERY:
+                clock.keep_rtc()
+                last_rtc = now
             quiet_for = time.monotonic() - engine.last_activity
             if rx is None:
                 if quiet_for > QUIET_RESET and not was_quiet:
@@ -791,10 +846,11 @@ def run(args):
             tries_left -= 1
             status.update(state="detecting")
             if engine.detect():
-                ended_by, follows = log_drive(engine, args, status, live=live, up_s=up_s)
+                ended_by, follows = log_drive(engine, args, status, live=live, up_s=up_s, sensors=sensors)
                 drives += 1
                 while ended_by == "preset_change":    # engine still running: no re-detect needed
-                    ended_by, follows = log_drive(engine, args, status, follows, live=live, up_s=up_s)
+                    ended_by, follows = log_drive(engine, args, status, follows, live=live, up_s=up_s,
+                                                  sensors=sensors)
                     drives += 1
                 status.update(force=True, state="detecting", drive=None, rows=None,
                               elapsed_s=None, rows_per_s=None)
@@ -804,6 +860,7 @@ def run(args):
             else:
                 time.sleep(DETECT_EVERY)
     finally:
+        sensors.close()
         bus.shutdown()
 
 

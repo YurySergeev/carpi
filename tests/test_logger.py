@@ -13,6 +13,7 @@ import pytest
 
 import carpi_logger as cl
 import carpi_presets as cp
+import carpi_sensors
 
 SUPPORTED = {int(k, 16) for k in cp.CATALOG}
 # PID -> data bytes after the PID (decoded values are only sanity-checked)
@@ -109,6 +110,9 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(cl, "PRESET_CHECK_EVERY", 0.2)
     monkeypatch.setattr(cl, "STATUS_FILE_EVERY", 0.2)
     monkeypatch.setattr(cl, "LIVE_FILE_EVERY", 0.2)
+    for name in ("GPS_CLOCK", "RTC_CLOCK", "RTC_DEV", "RTC_RECORD"):      # never the Pi's real clock files
+        monkeypatch.setattr(cl, name, tmp_path / name.lower())
+    monkeypatch.setattr(cl, "make_sensors", lambda clock: carpi_sensors.Sensors(clock=clock))   # nothing fitted
     channel = f"carpi-{uuid.uuid4().hex}"
     args = Namespace(channel=channel, interface="virtual", logdir=str(tmp_path / "logs"),
                      tag_file=str(tmp_path / "tag.txt"),
@@ -407,3 +411,80 @@ def test_meta_reaches_the_card_before_the_rename(tmp_path, monkeypatch):
     assert "replace" in events and "fsync" in events[:events.index("replace")]
     assert json.loads(path.read_text(encoding="utf-8"))["start"] == "2026-11-07T22:05:22"
     assert not path.with_suffix(".json.tmp").exists()
+
+
+# ---------- GPS, motion sensor, clock ----------
+
+class AlwaysFix:
+    """A GPS tracker with a fresh fix at every moment, at 54 km/h."""
+    def latest(self, now, max_age=0.5):
+        return {"t": now, "utc": None, "lat": 41.5, "lon": -81.5, "kph": 54.0, "heading": 90.0,
+                "alt_m": 300.0, "sats": 9, "hdop": 0.8}
+
+    def state(self, now):
+        return ("fix", 9, 0.8)
+
+
+class Reader:
+    def __init__(self, tracker=None):
+        self.tracker = tracker
+
+    def take(self):
+        return [(0.10, 0.0, 1.0, 0.0, 0.0, 2.0)] * 3
+
+    def ok(self, now=None):
+        return True
+
+    def stop(self):
+        pass
+
+
+def _with_sensors(monkeypatch, tmp_path):
+    aligner = carpi_sensors.carpi_imu.Aligner(tmp_path / "align.json")
+    aligner.up, aligner.forward, aligner.source = (0, 0, 1), (1, 0, 0), "saved"
+    monkeypatch.setattr(cl, "make_sensors", lambda clock: carpi_sensors.Sensors(
+        gps=Reader(AlwaysFix()), imu=Reader(), clock=clock, aligner=aligner))
+
+
+def test_nothing_fitted_means_the_same_drive_as_before(rig):
+    rig.logger.start()
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 10)
+    _finish(rig)
+    [(path, rows, meta)] = _drives(rig)
+    assert not set(rows[0]) & set(carpi_sensors.COLUMNS)
+    assert "gps" not in meta and "imu" not in meta and meta["clock"] in ("ntp", "phone", "none")
+    assert not (rig.tmp / "logs" / "gps").exists()
+    assert _status(rig)["sensors"] == {"gps": {"state": "none"}, "imu": {"state": "none"},
+                                       "clock": meta["clock"]}
+
+
+def test_gps_and_motion_columns_the_private_track_and_the_records(rig, monkeypatch):
+    _with_sensors(monkeypatch, rig.tmp)
+    rig.logger.start()
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 30)
+    assert _wait(lambda: (_status(rig).get("sensors") or {}).get("gps", {}).get("state") == "fix")
+    assert _live(rig)["values"]["accel_fwd_g"][0] == 0.1
+    _finish(rig)
+    [(path, rows, meta)] = _drives(rig)
+    assert set(carpi_sensors.COLUMNS) <= set(rows[0])
+    assert not any(carpi_sensors.is_position(c) for c in rows[0])         # never a position in a drive
+    assert all(r["gps_speed_kph"] == "54.0" and r["accel_fwd_g"] == "0.1" for r in rows)
+    assert rows[0]["imu_gz_dps"] == "2.0" and rows[0]["yaw_dps"] == "2.0"
+    [track] = (rig.tmp / "logs" / "gps").glob("*/track-*.csv")
+    assert track.parent.name == path.parent.name and track.stem[6:] == path.stem[6:]
+    with open(track, newline="") as f:
+        points = list(csv.DictReader(f))
+    assert points and points[0]["lat"] == "41.5" and points[0]["lon"] == "-81.5"
+    assert meta["gps"]["fix_pct"] == 100.0 and meta["gps"]["sats_max"] == 9
+    assert meta["imu"]["aligned"] and meta["imu"]["source"] == "saved"
+
+
+def test_a_gps_set_clock_counts_as_trusted(rig, monkeypatch):
+    monkeypatch.setattr(cl, "CLOCK_SYNCED", rig.tmp / "never-synced")
+    monkeypatch.setattr(cl, "PHONE_CLOCK", rig.tmp / "no-phone")
+    (rig.tmp / "gps_clock").write_text("1797000000\n")
+    rig.logger.start()
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 5)
+    _finish(rig)
+    [(_, rows, meta)] = _drives(rig)
+    assert all(r["clock_ok"] == "1" for r in rows) and meta["clock"] == "gps"

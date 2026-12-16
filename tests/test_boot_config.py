@@ -73,6 +73,22 @@ def test_tune_turns_off_the_display_driver_and_adds_one_block():
     assert tuned.startswith(PI_CONFIG.replace("dtoverlay=vc4-kms-v3d", "#carpi# dtoverlay=vc4-kms-v3d"))
 
 
+def test_the_block_turns_on_both_i2c_buses_and_the_pirtc():
+    block = bc.BLOCK
+    assert "dtparam=i2c_arm=on" in block                       # bus 1, pins 3/5: the PiRTC
+    assert "dtoverlay=i2c-rtc,pcf8523" in block
+    assert "dtoverlay=i2c6" in block                           # bus 6, pins 15/16: the motion sensor
+    assert block.index("[all]") < block.index("dtoverlay=i2c6") < block.index(bc.END)
+
+
+def test_an_older_block_is_replaced_by_the_new_one():
+    new_lines = "dtparam=i2c_arm=on\ndtoverlay=i2c-rtc,pcf8523\ndtoverlay=i2c6\n"
+    old = bc.tune(PI_CONFIG).replace("boot_delay=0\n" + new_lines, "boot_delay=0\n")   # the block before sensors
+    assert "#dtparam=i2c_arm=on" in old                        # the Pi's own commented-out line stays as it was
+    assert not bc.is_tuned(old)
+    assert bc.tune(old) == bc.tune(PI_CONFIG)
+
+
 def test_tune_is_idempotent_and_untune_restores_the_file_exactly():
     once = bc.tune(PI_CONFIG)
     assert bc.tune(once) == once

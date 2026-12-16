@@ -45,6 +45,16 @@ const AN_COLS = {
   baro_kpa: ["Barometric pressure", "kPa", 1],
   fuel_pct: ["Fuel level", "%", 10],
   run_time_s: ["Engine run time", "s", 60],
+  gps_speed_kph: ["GPS speed", "km/h", 10],
+  gps_alt_m: ["GPS altitude", "m", 20],
+  gps_heading_deg: ["GPS heading", "°", 45],
+  gps_sats: ["GPS satellites", "", 1],
+  gps_hdop: ["GPS HDOP", "", 0.5],
+  accel_fwd_g: ["Acceleration forward", "g", 0.1],
+  accel_side_g: ["Acceleration left", "g", 0.1],
+  accel_up_g: ["Acceleration up", "g", 0.1],
+  accel_peak_g: ["Peak horizontal g", "g", 0.1],
+  yaw_dps: ["Turning rate (left +)", "°/s", 5],
   boost_psi: ["Boost (gauge)", "psi", 2],
   trim_total: ["Total fuel trim", "%", 2],
   lambda_err: ["Lambda error (act - cmd)", "", 0.01],
@@ -63,7 +73,7 @@ const AN_EVENTS = {
 const AN_POI_EVERY_MS = 3000;        // while the Pi works a drive's points out: ask again this often
 const AN_POI = {                     // carpi_poi.KINDS
   warmup: "Warm-up", battery: "Battery at start", accel: "Acceleration", distance: "Distance run", pull: "Full-throttle pull",
-  hard_brake: "Hard braking", top_speed: "Top speed", peak_boost: "Peak boost", timing_dip: "Timing dip",
+  hard_brake: "Hard braking", g_peak: "G-force", top_speed: "Top speed", peak_boost: "Peak boost", timing_dip: "Timing dip",
   lean_boost: "Lean under boost", low_volts: "Low voltage", high_trim: "High fuel trim", long_idle: "Long idle",
   codes: "Trouble codes", misfires: "Misfires", power: "Pi power",
 };
@@ -387,6 +397,8 @@ function poiTrip(t) {
       : `~${(t.fuel_l / t.distance_km * 100).toFixed(1)} L/100 km (estimate)`);
   }
   if (num(t.hard_brakes) && t.hard_brakes) parts.push(`${t.hard_brakes} hard brake${t.hard_brakes === 1 ? "" : "s"}`);
+  if (num(t.climb_m) && t.climb_m >= 10) parts.push(`${mph ? Math.round(t.climb_m * 3.28084) + " ft" : Math.round(t.climb_m) + " m"} climbed`);
+  if (num(t.speedo_error_pct)) parts.push(`speedometer ${t.speedo_error_pct > 0 ? "+" : ""}${t.speedo_error_pct.toFixed(1)}% vs GPS`);
   return parts.join(" · ");
 }
 
@@ -510,7 +522,9 @@ function anDemoPoi(id, dur) {
   const pts = [
     { kind: "codes", level: "warn", t0: null, t1: null, text: "Trouble codes: P2187 pending" },
     { kind: "pull", level: "info", t0: 610, t1: 616.4, text: "Redline pull in 2nd: 2,600→6,200 rpm, 22→58 mph, 17.9 psi" },
-    { kind: "accel", level: "info", t0: 608.2, t1: 619.5, text: "0–60 mph in 11.3 s, full throttle" },
+    { kind: "accel", level: "info", t0: 608.2, t1: 619.5, text: "0–60 mph in 11.6 s, full throttle (GPS)" },
+    { kind: "g_peak", level: "info", t0: 1302.4, t1: 1302.4, text: "Hardest braking 0.48 g at 44 mph" },
+    { kind: "g_peak", level: "info", t0: 1410.2, t1: 1410.2, text: "Hardest cornering, turning left, 0.52 g at 31 mph" },
     { kind: "warmup", level: "info", t0: 4, t1: 520, text: "Warm-up: 8.6 min to 80 °C, 2.1 min of it idling",
       v: { reached: true, minutes: 8.6, idle_min: 2.1, fast_idle_s: 38, start_c: 12, end_c: 80, ambient_c: 9, km: 4.1 } },
     { kind: "battery", level: "info", t0: 0, t1: 4, text: "Battery at start: 12.4 V, 10.6 V while cranking" },
@@ -520,7 +534,8 @@ function anDemoPoi(id, dur) {
   const km = (dur / 3600) * 42;
   return { id, state: "ready", points_total: pts.length, points: pts,
     trip: { duration_s: dur, moving_s: dur * 0.8, idle_s: dur * 0.18, distance_km: +km.toFixed(2), stops: 6,
-      fuel_l: +(km / 12.4).toFixed(3), hard_brakes: dur > 1305 ? 1 : 0, top_speed_kph: 116 } };
+      fuel_l: +(km / 12.4).toFixed(3), hard_brakes: dur > 1305 ? 1 : 0, top_speed_kph: 116, climb_m: 64,
+      speedo_error_pct: 2.8 } };
 }
 
 function anDemoMap(id, a) {

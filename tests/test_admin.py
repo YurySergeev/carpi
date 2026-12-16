@@ -14,6 +14,7 @@ class Rig:
         if synced:
             self.synced.write_text("")
         self.marker = tmp_path / "clock_from_phone"
+        self.gps, self.rtc = tmp_path / "clock_from_gps", tmp_path / "clock_from_rtc"
         self.set_to = []
         self.ran = []
         self.zone, self.tz_fails, self.set_error = zone, tz_fails, set_error
@@ -40,7 +41,7 @@ class Rig:
 
     def admin(self, set_time=None):
         return ca.Admin(run=self.run, now=lambda: PI_NOW, set_time=set_time or self.set_to.append,
-                        synced=self.synced, marker=self.marker, zoneinfo=self.zoneinfo)
+                        synced=self.synced, marker=self.marker, zoneinfo=self.zoneinfo, gps=self.gps, rtc=self.rtc)
 
 
 def test_status_sources(tmp_path):
@@ -52,6 +53,30 @@ def test_status_sources(tmp_path):
     r.synced.write_text("")                       # internet sync wins over the phone
     assert r.admin().clock_status() == {"synced": True, "source": "ntp", "pi_time_ms": int(PI_NOW * 1000),
                                         "zone": "UTC"}
+
+
+def test_status_knows_the_gps_and_the_clock_chip(tmp_path):
+    r = Rig(tmp_path)
+    r.rtc.write_text("")
+    assert r.admin().clock_status()["source"] == "rtc"
+    r.marker.write_text("")
+    assert r.admin().clock_status()["source"] == "phone"
+    r.gps.write_text("")
+    assert r.admin().clock_status()["source"] == "gps"
+
+
+def test_a_gps_set_clock_is_left_alone(tmp_path):
+    r = Rig(tmp_path)
+    r.gps.write_text("")
+    out = r.admin().set_clock((PI_NOW + 600) * 1000)
+    assert not out["set"] and "GPS" in out["reason"] and r.set_to == []
+
+
+def test_the_phone_can_still_correct_a_clock_chip_thats_behind(tmp_path):
+    r = Rig(tmp_path)
+    r.rtc.write_text("")
+    out = r.admin().set_clock((PI_NOW + 30) * 1000)
+    assert out["set"] and out["source"] == "phone"
 
 
 def test_phone_ahead_sets_the_clock_and_writes_the_marker(tmp_path):

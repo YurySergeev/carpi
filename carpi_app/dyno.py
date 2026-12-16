@@ -15,6 +15,15 @@ v*dv/dt is half the time-derivative of v^2, so v^2 is smoothed with a local quad
 v^2, and a local fit follows the turbo spooling up without ringing at the ends of the pull.
 Engine power = wheel power / drivetrain efficiency, corrected to standard air (SAE J1349), and
 torque (lb-ft) = hp * 5252 / rpm.
+
+With the motion sensor fitted and aligned through the pull ("method": "accel"), its forward reading f
+(in g) replaces the m*dv/dt term. An accelerometer feels the road's slope as well as the speeding up
+(f = dv/dt / g + sin(slope)), so a pull up or down a hill no longer reads high or low:
+
+    P_wheel = (m*g*f + m*(k-1)*dv/dt) * v  +  (1/2 rho CdA v^2  +  Crr m g) * v
+
+The speed-only curve is still worked out as a check ("check": its peak and the difference). The car
+squatting under power tilts the sensor back a little and can add a few percent.
 """
 import math
 
@@ -48,6 +57,7 @@ SLIP = 0.03             # a pull's ends are trimmed while rpm and road speed dis
 GAP_ROWS = 3            # a pull survives this many rows without a clear gear (a speed reading lagging)
 STEP_RPM = 100
 SMOOTH_S = 0.6          # half-width of the local fit, seconds
+ACCEL_COVER = 0.9       # the motion sensor must have read at least this share of the pull's rows
 
 
 def _col(df, name, default=np.nan):
@@ -131,6 +141,15 @@ def _local_quadratic(t, y, at, half):
     return coef[:, 0], coef[:, 1]
 
 
+def _local_mean(t, y, at, half):
+    """A tricube-weighted mean of y within `half` seconds of each time in `at`: smooths a reading
+    that's already measured (the motion sensor's) without the overshoot a fit has at a sudden step."""
+    d = np.abs(t[None, :] - at[:, None])
+    h = np.maximum(half, np.sort(d, axis=1)[:, min(2, d.shape[1] - 1)] * 1.01)
+    w = np.clip(1 - (d / h[:, None]) ** 3, 0, None) ** 3
+    return np.sum(w * y[None, :], axis=1) / np.sum(w, axis=1)
+
+
 def _median_or(series, default):
     v = series.median()
     return float(v) if pd.notna(v) else default
@@ -162,28 +181,46 @@ def curve(df, i, j, gear):
     if not np.isfinite(air):
         air = _median_or(_col(seg, "iat_c"), 25.0)
     rho = baro * 1000 / (287.05 * (air + 273.15))
-    p_wheel = 0.5 * MASS_KG * rotating(gear) * dv2 + (0.5 * rho * CDA * v2 + CRR * MASS_KG * G) * vv
-    whp = p_wheel / 745.7
+    losses = (0.5 * rho * CDA * v2 + CRR * MASS_KG * G) * vv
+    p_speed = 0.5 * MASS_KG * rotating(gear) * dv2 + losses
+    p_accel = None
+    f = _col(seg, "accel_fwd_g").to_numpy(dtype=float)[ok]
+    fin = np.isfinite(f)
+    if fin.mean() >= ACCEL_COVER and fin.sum() >= 8:
+        # each row's reading is the average since the row before: it belongs half a row earlier
+        tf = t[fin] - float(np.median(np.diff(t))) / 2
+        f_fit = _local_mean(tf, f[fin], tt, SMOOTH_S / 2)
+        a = dv2 / (2 * vv)
+        p_accel = MASS_KG * (G * f_fit + (rotating(gear) - 1) * a) * vv + losses
     cf = sae_factor(baro, air)
-    hp = whp / DRIVETRAIN * cf
 
     rising = np.concatenate([[True], np.diff(rpm_fit) > 0])  # interpolation needs rpm going up
     if rising.sum() < 10:
         return None
-    x, whp, hp = rpm_fit[rising], whp[rising], hp[rising]
+    x = rpm_fit[rising]
     grid = np.arange(math.ceil(x.min() / STEP_RPM) * STEP_RPM, x.max() + 1e-6, STEP_RPM)
     if len(grid) < 5:
         return None
-    w = np.interp(grid, x, whp)
-    e = np.interp(grid, x, hp)
+
+    def on_grid(p_wheel):
+        whp = p_wheel[rising] / 745.7
+        return np.interp(grid, x, whp), np.interp(grid, x, whp / DRIVETRAIN * cf)
+
+    w, e = on_grid(p_accel if p_accel is not None else p_speed)
     tq = e * 5252 / grid
     k_hp, k_tq = int(np.argmax(e)), int(np.argmax(tq))
     r1 = lambda a: [round(float(v), 1) for v in a]
-    return {"gear": gear, "t0": round(float(t[0]), 1), "t1": round(float(t[-1]), 1),
-            "rpm": [int(r) for r in grid], "whp": r1(w), "hp": r1(e), "tq": r1(tq),
-            "peak_hp": [round(float(e[k_hp]), 1), int(grid[k_hp])],
-            "peak_tq": [round(float(tq[k_tq]), 1), int(grid[k_tq])],
-            "air_c": round(air, 1), "baro_kpa": round(baro, 1), "sae": round(cf, 3)}
+    out = {"gear": gear, "t0": round(float(t[0]), 1), "t1": round(float(t[-1]), 1),
+           "rpm": [int(r) for r in grid], "whp": r1(w), "hp": r1(e), "tq": r1(tq),
+           "peak_hp": [round(float(e[k_hp]), 1), int(grid[k_hp])],
+           "peak_tq": [round(float(tq[k_tq]), 1), int(grid[k_tq])],
+           "air_c": round(air, 1), "baro_kpa": round(baro, 1), "sae": round(cf, 3),
+           "method": "accel" if p_accel is not None else "speed"}
+    if p_accel is not None:
+        speed_peak = float(on_grid(p_speed)[1].max())
+        out["check"] = {"speed_peak_hp": round(speed_peak, 1),
+                        "diff_pct": round((speed_peak - float(e[k_hp])) / float(e[k_hp]) * 100, 1)}
+    return out
 
 
 def pulls(df):
