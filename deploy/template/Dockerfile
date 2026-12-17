@@ -10,7 +10,7 @@ ENV HOME=/home/user \
     CARPI_PUBLIC=1 \
     CARPI_LOGS=/home/user/app/drives \
     CARPI_CACHE=/home/user/app/.cache \
-    CARPI_ABOUT="Logs from Yury's 2017 Audi A3 (EA888 Gen 3, DQ250), standard OBD-II at about 7.7 samples/s from a Raspberry Pi on the CAN bus. Every drive so far is the baseline, before the PCV valve replacement."
+    CARPI_ABOUT="Logs from Yury's 2017 Audi A3 (EA888 Gen 3, DQ250), standard OBD-II at about 10 samples/s (about 8 before mid-December 2026) from a Raspberry Pi on the CAN bus. Every drive so far is the baseline, before the PCV valve replacement."
 WORKDIR $HOME/app
 
 COPY --chown=user requirements.txt .

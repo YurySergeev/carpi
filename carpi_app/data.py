@@ -30,7 +30,7 @@ class DriveInfo:
     rows: int
     max_rpm: float
     peak_boost_psi: float
-    mtime: float
+    mtime: int              # whole seconds (whole_s): a Docker image keeps file times only to the second
     size: int
     health: dict = field(default_factory=dict)      # health.drive_metrics: one number per metric, or None
     pulls: list = field(default_factory=list)       # dyno.pulls: a power/torque curve per qualifying pull
@@ -133,9 +133,17 @@ def prepare(df):
 
 
 # ------------------------------------------------------------------ store
+def whole_s(st):
+    """A file's time to the whole second. The hosted copy's build step caches every drive, and the image
+    then keeps file times only to the second: a key with fractions never matched at run time, so every
+    start re-parsed every drive (Dec 17, 2026: out of memory at 512 MB, every deploy failed)."""
+    return int(st.st_mtime)
+
+
 class Store:
-    def __init__(self, dirs=None):
+    def __init__(self, dirs=None, budget_mb=None):
         self.dirs = [Path(d) for d in (dirs or config.LOG_DIRS)]
+        self.budget_mb = budget_mb  # frames kept in memory, MB (None: config.FRAME_CACHE_MB)
         self.drives = {}            # id -> DriveInfo, ordered by start
         self._frames = OrderedDict()       # (path, mtime) -> prepared frame, least recently used first
         self._sizes = {}                     # same keys -> the frame's memory, bytes
@@ -170,7 +178,7 @@ class Store:
                     did = p.relative_to(root.parent).with_suffix("").as_posix()
                 st = p.stat()
                 hit = cache.get(str(p))
-                if hit and hit["mtime"] == st.st_mtime and hit["size"] == st.st_size:
+                if hit and hit["mtime"] == whole_s(st) and hit["size"] == st.st_size:
                     info = DriveInfo(**{**hit, "id": did})
                 else:
                     try:
@@ -210,7 +218,7 @@ class Store:
             if "speed_kph" in f else 0.0,
             rows=len(f), max_rpm=float(np.nan_to_num(f["rpm"].max())) if "rpm" in f else 0.0,
             peak_boost_psi=round(float(np.nan_to_num(f["boost_psi"].max())), 1),
-            mtime=st.st_mtime, size=st.st_size, health=health.drive_metrics(f, meta), pulls=dyno.pulls(f))
+            mtime=whole_s(st), size=st.st_size, health=health.drive_metrics(f, meta), pulls=dyno.pulls(f))
 
     # ---- points of interest (carpi_poi.py)
     def poi(self, drive_id):
@@ -285,12 +293,15 @@ class Store:
             df = self._load_prepared(info)
             self._frames[key] = df
             self._sizes[key] = int(df.memory_usage(deep=True).sum())
-            budget = config.FRAME_CACHE_MB * 1e6
+            budget = self._budget_mb() * 1e6
             while len(self._frames) > 1 and sum(self._sizes.values()) > budget:
                 old = next(k for k in self._frames if k != key)        # least recently used, never this one
                 del self._frames[old]
                 self._sizes.pop(old, None)
             return df
+
+    def _budget_mb(self):
+        return config.FRAME_CACHE_MB if self.budget_mb is None else self.budget_mb
 
     def in_memory(self):
         """Drive ids whose frames are in memory, least recently used first."""
@@ -304,7 +315,9 @@ class Store:
 
     def _disk_key(self, info):
         """Prepared-frame cache file. Changes when the CSV, the derived channels or the format change."""
-        sig = f"{SUMMARY_VERSION}|{info.size}|{info.mtime}|{','.join(DERIVED)}|{pd.__version__}"
+        # the path too: drives on different days share names (drive-120000.csv), and a fresh clone
+        # gives every file the same second
+        sig = f"{SUMMARY_VERSION}|{info.path}|{info.size}|{info.mtime}|{','.join(DERIVED)}|{pd.__version__}"
         return config.CACHE_DIR / "frames" / f"{Path(info.path).stem}-{hashlib.md5(sig.encode()).hexdigest()[:10]}.pkl"
 
     def _load_prepared(self, info):
@@ -327,7 +340,7 @@ class Store:
         """Parse the newest drives into memory, as many as config.FRAME_CACHE_MB holds by their CSV size
         (the hosted copy does this in the background at startup); older ones load when opened. Loaded
         oldest first, so the newest end up most recently used and an eviction drops the oldest."""
-        budget, pick = config.FRAME_CACHE_MB * 1e6, []
+        budget, pick = self._budget_mb() * 1e6, []
         for did in reversed(list(self.drives)):                  # newest first
             pick.append(did)
             if sum(self.drives[d].size for d in pick) * FRAME_PER_CSV_BYTE > budget:

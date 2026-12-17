@@ -10,7 +10,7 @@ from .data import Store
 
 def main():
     t = time.time()
-    store = Store(config.LOG_DIRS)
+    store = Store(config.LOG_DIRS, budget_mb=0)   # each drive to disk; only the latest stays in memory
     for did in store.drives:
         store.frame(did)
     print(f"Warmed {len(store.drives)} drives into {config.CACHE_DIR} in {time.time() - t:.1f} s")

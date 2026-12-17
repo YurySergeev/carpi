@@ -280,3 +280,39 @@ def test_preload_loads_the_newest_drives_that_fit(tmp_path, monkeypatch):
     held = store.in_memory()
     assert ids[-1] in held and ids[0] not in held and held == [d for d in ids if d in held]
     assert store.cached_mb() <= per_drive * 2.5
+
+
+def test_the_cache_survives_file_times_cut_to_the_second(tmp_path, monkeypatch):
+    """Render: the build step caches every drive, then the image keeps file times only to the whole
+    second, so a cache keyed on fractions of a second was never used and every start re-parsed every
+    drive (Dec 17, 2026: out of memory at 512 MB, every deploy failed)."""
+    import os
+    from carpi_app import data
+    _store_with(tmp_path, monkeypatch, n=2)
+    csvs = sorted((tmp_path / "logs").rglob("*.csv"))
+    for p in csvs:
+        os.utime(p, (1797531719.29185, 1797531719.29185))        # like the build machine
+    store = Store([tmp_path / "logs"])
+    ids = list(store.drives)
+    for did in ids:
+        store.frame(did)                                         # cached on disk, as the build does
+    for p in csvs:
+        os.utime(p, (1797531719.0, 1797531719.0))                # like the image at run time
+
+    def no_parsing(path):
+        raise AssertionError(f"re-parsed {path}")
+    monkeypatch.setattr(data, "read_csv", no_parsing)
+    again = Store([tmp_path / "logs"])
+    assert list(again.drives) == ids
+    assert all(len(again.frame(did)) == 300 for did in ids)
+
+
+def test_warming_writes_every_drive_and_keeps_one_in_memory(tmp_path, monkeypatch):
+    from carpi_app import data, warm
+    _store_with(tmp_path, monkeypatch, n=4)
+    monkeypatch.setattr("carpi_app.config.LOG_DIRS", [tmp_path / "logs"])
+    made = []
+    monkeypatch.setattr(warm, "Store", lambda dirs, **kw: made.append(data.Store(dirs, **kw)) or made[-1])
+    warm.main()
+    assert len(made[0].in_memory()) == 1
+    assert len(list((tmp_path / ".cache" / "frames").glob("*.pkl"))) == 4
