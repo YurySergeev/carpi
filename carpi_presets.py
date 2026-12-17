@@ -152,14 +152,17 @@ def read_json(path):
 
 def read_active(path):
     """The preset in active_preset.json; DEFAULT if there's no file; None if it's unreadable or
-    invalid (the logger then keeps whatever it's using rather than switching on a bad file)."""
+    invalid (the logger then keeps whatever it's using rather than switching on a bad file).
+    A built-in is read by its id, so it follows the code: the file's copy can be from before a value
+    joined it (Dec 2026: EVAP purge and fuel system status never reached the Pi's default)."""
     path = Path(path)
     if not path.exists():
         return DEFAULT
     try:
-        return validate(read_json(path))
+        preset = validate(read_json(path))
     except PresetError:
         return None
+    return BUILTIN.get(preset["id"], preset)
 
 
 class Schedule:

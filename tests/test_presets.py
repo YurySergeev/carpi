@@ -121,6 +121,20 @@ def test_read_active(tmp_path):
     assert cp.read_active(path)["id"] == "x"
 
 
+def test_an_active_built_in_follows_the_code_not_an_old_copy(tmp_path):
+    """Dec 2026: the Pi's active_preset.json held the default from before EVAP purge (2E) and fuel
+    system status (03) joined it, so they were never logged. A built-in is read by its id."""
+    old = {"id": "default", "name": "Full (default)",
+           "weights": {k: w for k, w in cp.DEFAULT["weights"].items() if k not in ("2E", "03")}}
+    path = tmp_path / "active_preset.json"
+    path.write_text(json.dumps(old))
+    assert cp.read_active(path) == cp.DEFAULT and {"2E", "03"} <= set(cp.read_active(path)["weights"])
+    assert cp.Store(tmp_path).active() == cp.DEFAULT
+    mine = {"id": "mine", "name": "Mine", "weights": {"0C": 12, "05": 1}}  # a saved preset keeps its weights
+    path.write_text(json.dumps(mine))
+    assert cp.read_active(path) == mine
+
+
 def test_supported(tmp_path):
     store = cp.Store(tmp_path)
     assert store.supported() is None
