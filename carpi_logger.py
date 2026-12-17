@@ -99,6 +99,7 @@ def u16(d, i):
 DEFAULT_HZ = 20.0       # max rows a second (several values per request make ~15-20 possible)
 PART_MB = 40.0          # a drive's CSV this big ends and the drive goes on in a new part ("follows")
 MAX_PER_REQUEST = 6     # SAE J1979: one Mode 01 request on CAN names at most six PIDs
+FC_SEPARATION_MS = 5    # ISO-TP flow control: ms the engine waits between a long reply's frames
 BATCH_GIVE_UP = 3       # failed batches in a row before the rest of the drive goes one value at a time
 
 
@@ -472,6 +473,7 @@ class Engine:
         self.req_id = ENGINE_TX
         self.last_activity = 0.0
         self.requests = 0
+        self.separation = FC_SEPARATION_MS   # ms between a long reply's frames (probe_rate.py)
 
     def recv(self, timeout):
         rx = self.bus.recv(timeout=timeout)
@@ -517,7 +519,7 @@ class Engine:
             if kind == 1:                                    # first frame -> send flow control
                 expected = ((d[0] & 0x0F) << 8) | d[1]
                 buf, seq = bytearray(d[2:8]), 1
-                self._send(ENGINE_TX, [0x30, 0x00, 0x05])    # block size 0, 5 ms between frames
+                self._send(ENGINE_TX, [0x30, 0x00, self.separation])    # block size 0, then the gap
                 deadline = time.monotonic() + REPLY_TIMEOUT
             elif kind == 2 and buf is not None:              # consecutive frame
                 if (d[0] & 0x0F) != (seq & 0x0F):

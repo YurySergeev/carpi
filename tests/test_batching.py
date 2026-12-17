@@ -108,3 +108,12 @@ def test_three_failed_batches_in_a_row_send_the_drive_one_at_a_time():
     engine.batches.clear()
     reader.read(ROW[:6], 4.0)
     assert engine.batches == []                                    # no more batches this drive
+
+
+def test_the_flow_control_asks_for_the_engines_separation(ecu):
+    fake, engine = ecu("all")
+    assert engine.separation == cl.FC_SEPARATION_MS == 5
+    engine.request_many(list(LENGTHS), LENGTHS)                 # multi-frame: one flow control
+    engine.separation = 0
+    engine.request_many(list(LENGTHS), LENGTHS)
+    assert fake.fc == [[0x30, 0x00, 5], [0x30, 0x00, 0]]

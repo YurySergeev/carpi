@@ -131,7 +131,7 @@ Full report: [docs/baseline-2026-09-25.md](docs/baseline-2026-09-25.md)
 | `web/config/` | The phone page (Dashboard, Live, Analysis, Logging, Settings), served at [yurysergeev.github.io/carpi/config/](https://yurysergeev.github.io/carpi/config/) |
 | `carpi_sync.py` | Uploads finished drives to the private `carpi-data` repo (backup, and the source of the public analyzer) |
 | `systemd/` | `can0`, `carpi-logger`, `carpi-ble` and `carpi-sync` (timer, and a path unit for Upload now) |
-| `probe_addressing.py`, `probe_oil.py`, `probe_multipid.py` | One-off probes: what the car supports, the oil-temperature check, and several values per request |
+| `probe_addressing.py`, `probe_oil.py`, `probe_multipid.py`, `probe_rate.py` | One-off probes: what the car supports, the oil-temperature check, several values per request, and how fast rows can go |
 | `analyze_drives.py` | Per-drive HTML reports and compare-by-tag, on a PC |
 | `carpi_app/`, `deploy/` | The analyzer app, and publishing it to Render: `publish.py`, the safety check `check_drives.py`, and `data-repo/` (the master copy of `carpi-data`'s README and publish workflow) |
 | `analysis/`, `web/`, `data/` | The public drive viewer: analysis, page, and the published drives |

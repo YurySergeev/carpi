@@ -45,6 +45,7 @@ class FakeEcu(threading.Thread):
         self.pending = []           # consecutive frames waiting for the logger's flow control
         self.many = "all"           # several PIDs in one request: "all", "silent", "first" or "refuse"
         self.multi = []             # how many PIDs each multi-PID request named
+        self.fc = []                # every flow-control frame the logger sent (first 3 bytes)
 
     def send(self, data):
         self.bus.send(can.Message(arbitration_id=cl.ENGINE_RX, is_extended_id=False,
@@ -109,6 +110,8 @@ class FakeEcu(threading.Thread):
             d = list(rx.data)
             if 1 <= d[0] <= 7:
                 self.services.add(d[1])
+            if d[0] == 0x30:
+                self.fc.append(d[:3])
             if d[0] == 0x30 and self.pending:                      # flow control -> the rest
                 for frame in self.pending:
                     self.send(frame)
