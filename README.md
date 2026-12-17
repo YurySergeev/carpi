@@ -1,6 +1,6 @@
 # CarPi
 
-A Raspberry Pi that lives on my Audi's OBD-II port, asks the engine ECU for 25 live values about 8 times a second, and writes one CSV per drive.
+A Raspberry Pi that lives on my Audi's OBD-II port, asks the engine ECU for 26 live values about 10 times a second, up to six in each request, and writes one CSV per drive.
 
 **[Explore the drives in the viewer →](https://yurysergeev.github.io/carpi/)**
 

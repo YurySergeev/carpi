@@ -15,7 +15,7 @@ GUIDE = """
 ### What this is
 
 Real drive logs from a **2017 Audi A3** (8V, EA888 Gen 3, DQ250), logged by a Raspberry Pi on the OBD-II port at
-about 7.7 samples a second. It's view-only, so click around freely.
+about 10 samples a second (about 8 before mid-December 2026). It's view-only, so click around freely.
 
 ### Quick start
 

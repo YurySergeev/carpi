@@ -14,8 +14,9 @@ const RETRY_AFTER_MS = 6000;    // no reply by then: subscribe to replies again 
 const REPLY_TIMEOUT_MS = 10000;
 const STATUS_EVERY_MS = 2000;   // carpi_ble.py samples the Pi every 2 s
 const STALE_MS = 8000;          // no reply for this long: the link is "not responding"
-const DEFAULT_REQ_PER_S = 100;  // measured on the A3: ~7.7 rows/s x 13 requests
-const DEFAULT_HZ = 10;          // carpi_logger.py --hz
+const DEFAULT_REQ_PER_S = 100;  // one value per request (older logger): ~7.7 rows/s x 13 requests
+const VALUES_PER_S = 145;       // up to six values per request (Dec 2026): ~11 rows/s x 13 values, engine running
+const DEFAULT_HZ = 20;          // carpi_logger.py --hz
 const NAME_OK = /^[\w .()&+-]{1,32}$/u;
 const TAG_OK = /^[A-Za-z0-9._-]{1,32}$/;
 const STATES = {
@@ -224,10 +225,12 @@ class DemoLink {
     if (this.unplugged) return { state: "waiting", hz: DEFAULT_HZ, req_per_s: null };
     const preset = this.find(this.active);
     const elapsed = (Date.now() - this.started) / 1000;
-    const rate = estimate(preset.weights, DEFAULT_REQ_PER_S, DEFAULT_HZ).rows;
+    const est = estimate(preset.weights, VALUES_PER_S, DEFAULT_HZ);
+    const rate = est.rows;
     return {
       state: "logging", drive: "2026-10-06/drive-171502.csv", elapsed_s: Math.round(elapsed),
-      rows: Math.round(elapsed * rate), rows_per_s: +rate.toFixed(2), req_per_s: DEFAULT_REQ_PER_S,
+      rows: Math.round(elapsed * rate), rows_per_s: +rate.toFixed(2),
+      req_per_s: Math.round(rate * Math.ceil(est.perRow / 6)), per_request: 6,
       hz: DEFAULT_HZ, preset: { id: preset.id, name: preset.name },
       car: { mil: false, codes: 0, ready: 6, monitors: 7, not_ready: ["evap"], km_cleared: 1834, warmups: 41,
         misfires: [0, 0, 1, 0], misfires_avg: [0, 0, 0, 0], dtcs: [], pending: ["P2187"] },
@@ -479,14 +482,14 @@ function slugify(name) {
 
 // ---------- rates ----------
 
-// Rows per second and per-value reads per second for a set of weights. The logger can make about
-// reqPerS requests a second; a row costs one request per value due on it; rows are capped at hz.
-function estimate(weights, reqPerS, hz) {
+// Rows per second and per-value reads per second for a set of weights. The logger can read about
+// valuesPerS values a second (speed()); a row costs one read per value due on it; rows are capped at hz.
+function estimate(weights, valuesPerS, hz) {
   const ws = Object.values(weights).filter((w) => w > 0);
   if (!ws.length) return { rows: 0, perRow: 0, rate: () => 0 };
   const top = Math.max(...ws);
   const perRow = ws.reduce((a, w) => a + w / top, 0);
-  const rows = Math.min(hz, reqPerS / perRow);
+  const rows = Math.min(hz, valuesPerS / perRow);
   return { rows, perRow, rate: (w) => (w > 0 ? rows * w / top : 0) };
 }
 
@@ -516,11 +519,16 @@ const app = {
   units: { temp: "C", speed: "mph", ...(store("carpi.units") || {}) },
 };
 
+// How many values a second the logger can read, and its row cap. With several values per request
+// (the Pi's per_request, Dec 2026 on) it's VALUES_PER_S; one at a time, the requests a second it
+// last managed (req_per_s), since each request was one value.
 function speed() {
   const s = app.status || {};
-  const reqPerS = s.req_per_s || store("carpi.req_per_s") || DEFAULT_REQ_PER_S;
   const hz = s.hz || store("carpi.hz") || DEFAULT_HZ;
-  return { reqPerS, hz };
+  const perRequest = s.per_request || store("carpi.per_request") || (hz >= 20 ? 6 : 1);
+  const valuesPerS = perRequest > 1 ? VALUES_PER_S
+    : s.req_per_s || store("carpi.req_per_s") || DEFAULT_REQ_PER_S;
+  return { valuesPerS, hz };
 }
 
 function applyState(msg) {
@@ -543,6 +551,7 @@ function applyState(msg) {
     app.status = msg.status;
     if (msg.status.req_per_s) store("carpi.req_per_s", msg.status.req_per_s);
     if (msg.status.hz) store("carpi.hz", msg.status.hz);
+    if (msg.status.per_request) store("carpi.per_request", msg.status.per_request);
   }
   // A status poll redraws only the status card: rebuilding the list mid-tap would eat the tap.
   if (msg.presets) render();
@@ -722,8 +731,8 @@ function renderStatus() {
 
 function presetMeta(p) {
   const n = Object.keys(p.weights).length;
-  const { reqPerS, hz } = speed();
-  const est = estimate(usable(p.weights), reqPerS, hz);
+  const { valuesPerS, hz } = speed();
+  const est = estimate(usable(p.weights), valuesPerS, hz);
   return `${n} value${n === 1 ? "" : "s"} · ≈ ${est.rows.toFixed(1)} rows/s`;
 }
 
@@ -844,9 +853,9 @@ function buildValues() {
 }
 
 function updateRates() {
-  const { reqPerS, hz } = speed();
+  const { valuesPerS, hz } = speed();
   const w = app.editing.weights;
-  const est = estimate(usable(w), reqPerS, hz);
+  const est = estimate(usable(w), valuesPerS, hz);
   for (const row of document.querySelectorAll("#values .value")) {
     const id = row.dataset.id;
     const na = app.supported && !app.supported.includes(id);

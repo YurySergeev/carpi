@@ -6,7 +6,7 @@ Each drive produces two files in a folder for its day, named after the drive's s
 
 One row per poll loop. Which columns exist, and how often each is filled, depends on the drive's preset ([phone-config.md](phone-config.md)). Values at the preset's top weight appear in every row. The others are blank on the rows where they weren't read (`df.ffill()` fills them).
 
-With the default preset, which matches every drive logged before presets existed (plus `purge_pct` and `fuel_status` from Dec 2026), that was about 7.7 rows/s on this car, one value per request. From Dec 2026 the logger asks for up to six values per request (the drive's `per_request`) and allows up to 20 rows/s, so rows come about twice as often. The "fast" columns below appear in every row. The "slow" ones rotate, so each refreshes once every 12 rows.
+With the default preset, which matches every drive logged before presets existed (plus `purge_pct` and `fuel_status` from Dec 2026), that was about 7.7 rows/s on this car, one value per request. From Dec 2026 the logger asks for up to six values per request (the drive's `per_request`) and allows up to 20 rows/s: about 11 rows/s with the engine running (the engine answers more slowly then), 20 with the ignition on and the engine off. The "fast" columns below appear in every row. The "slow" ones rotate, so each refreshes once every 12 rows.
 
 | Column | PID | Decoding (A, B, … = data bytes) | Unit | Rate (default preset) |
 | --- | --- | --- | --- | --- |

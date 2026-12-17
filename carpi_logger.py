@@ -782,7 +782,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
     seen_at = {}         # column -> when it was last read (monotonic), for the live snapshot
     prev_ok = None       # clock_ok on the previous row
     status.update(force=True, state="logging", drive=name, rows=0, elapsed_s=0,
-                  preset=meta["preset"], rows_per_s=None, car=car.summary())
+                  preset=meta["preset"], rows_per_s=None, car=car.summary(), per_request=reader.per_request)
     with open(csv_path, "x", newline="", buffering=1) as f:   # "x": never truncate an existing file
         writer = csv.DictWriter(f, fieldnames=columns, restval="")
         writer.writeheader()
@@ -802,6 +802,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
                 if reader.per_request != per_request:
                     meta.update(per_request=reader.per_request, batch_fallback_s=reader.fallback_s)
                     write_meta(meta_path, meta)
+                    status.update(force=True, per_request=reader.per_request)
                 now = time.monotonic()
                 if row:
                     row["time"] = datetime.now().isoformat(timespec="milliseconds")

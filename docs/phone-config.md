@@ -133,7 +133,7 @@ Each value in a preset has a **weight** from 0 to 20:
 - Values at the preset's **top weight** are read on every CSV row.
 - A value with **half** the top weight is read every other row, a quarter every fourth row, and so on.
 
-The page shows the estimated rate for each value as you move the sliders. The estimate is based on about 100 requests a second, which is what this car manages, with rows capped at 10 per second (`--hz`). The page replaces that number with the real one once it has seen a drive.
+The page shows the estimated rate for each value as you move the sliders. The estimate is based on about 145 values a second, which is what this car manages with the engine running at up to six values per request (about 11 rows a second with the default), with rows capped at 20 per second (`--hz`). With a Pi that reads one value per request (its status has no `per_request`, or it fell back to 1), the page uses the requests a second it last saw instead.
 
 | Built-in preset | What it's for |
 | --- | --- |

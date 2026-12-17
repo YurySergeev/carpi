@@ -216,6 +216,7 @@ def test_default_preset_drive(rig):
 def test_rows_read_up_to_six_values_per_request(rig):
     rig.logger.start()
     assert _wait(lambda: _status(rig).get("rows", 0) >= 30)
+    assert _status(rig)["per_request"] == 6                # the phone's rate estimate uses it
     _finish(rig)
     [(path, rows, meta)] = _drives(rig)
     assert max(rig.ecu.multi) == 6 and meta["per_request"] == 6 and meta["batch_fallback_s"] is None
@@ -227,6 +228,7 @@ def test_a_car_that_wont_answer_several_at_once_is_read_one_at_a_time(rig, many)
     rig.ecu.many = many
     rig.logger.start()
     assert _wait(lambda: _status(rig).get("rows", 0) >= 20)
+    assert _status(rig)["per_request"] == 1
     _finish(rig)
     [(path, rows, meta)] = _drives(rig)
     assert meta["per_request"] == 1 and isinstance(meta["batch_fallback_s"], (int, float))
