@@ -36,7 +36,9 @@ def test_each_gap_is_timed_and_only_mode_01_is_sent(car):
     assert {fc[2] for fc in fake.fc} >= {5, 2, 1, 0}
     assert fake.services == {0x01}                              # nothing but Mode 01, ever
     assert result["best_gap_ms"] == 0 and engine.separation == cl.FC_SEPARATION_MS   # put back after
-    assert result["packed"]["rows_per_s"] >= result["gaps"]["0"]["rows_per_s"]
+    # the simulated engine answers in well under a millisecond, so timings here are noise: compare
+    # speeds on the car, check the shape here
+    assert result["packed"]["gap_ms"] == 0 and result["packed"]["rows_per_s"] > 0
     assert result["verdict"].startswith("gap 0 ms")
 
 
