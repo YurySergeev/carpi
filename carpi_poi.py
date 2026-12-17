@@ -27,11 +27,15 @@ weather. The points ({kind, level, t0, t1, text, v}, times in seconds into the d
     codes, misfires, power                                    from the drive's .json
 
 Runs are timed from the speed readings themselves (every row, 0.13 s apart, whole km/h), with
-crossings interpolated, so they're good to about a tenth of a second. With the GPS fitted, a run
-covered by GPS speed with a good fix (6+ satellites, HDOP 2.5 or less, a reading at least every
-half second) is timed by the GPS instead ("source": "gps", "(GPS)" in the text): speedometers
-read a few percent high. The trip then also has the climb, the lowest and highest altitude, the
-speedometer's error against the GPS at a steady 50 km/h or more, and the share of rows with a fix.
+crossings interpolated, so they're good to about a tenth of a second. With the GPS fitted, the GPS
+times that same run instead ("source": "gps", "(GPS)" in the text; speedometers read a few percent
+high) where it covered it with a good fix (6+ satellites, HDOP 2.5 or less, a reading at least every
+half second) and its speed followed the car's all through it, up to 1.5 s behind (this receiver's
+speed can hold still for seconds while the car pulls hard). The trip then also has the climb, the
+lowest and highest altitude, the speedometer's error against the GPS at a steady 50 km/h or more,
+and the share of rows with a fix. The motion sensor's readings count only where it agreed with the
+car's own acceleration, from its speed (_imu_checked): it can be knocked, swing on its cable, or
+shift on its mount and read wrong until it re-learns which way is forward.
 Positions are never read here (they're only in the private track). Ideas from Dragy, Torque Pro,
 hobDrive, Bouncie and OBDeleven.
 """
@@ -48,7 +52,8 @@ from pathlib import Path
 
 import carpi_stats as cs
 
-VERSION = 2                           # 2: GPS-timed runs, g_peak, motion-sensor braking, altitude
+VERSION = 3                           # 2: GPS-timed runs, g_peak, motion-sensor braking, altitude
+                                      # 3: GPS and motion sensor checked against the car's speed
 FOLDER = "poi"
 LOGS = Path("~/carpi/logs").expanduser()
 # Drive names, as carpi_drives and deploy/check_drives.py allow them (a test keeps them the same)
@@ -79,8 +84,14 @@ MAX_POINTS = 200
 REPLY_BYTES = 3800                    # the phone's reply (carpi_control lines are < 4 KB)
 PHONE_V = {"warmup"}                  # kinds whose values the phone formats itself (temperatures)
 GPS_MAX_GAP_S = 0.5                   # a GPS-timed run needs a good reading at least this often
+GPS_LAG_S, GPS_LAG_STEP_S = 1.5, 0.25  # the GPS's speed may run up to 1.5 s behind the car's...
+GPS_AGREE_KPH, GPS_AGREE_PCT = 5.0, 0.08    # ...and must stay within 5 km/h or 8 % of it through a run
 IMU_HARD_G = HARD_MPH_S * KPH_PER_MPH / 3.6 / G     # 0.36 g: 8 mph a second, by the motion sensor
 G_WINDOW_S = 0.5                      # g averaged over half a second (a pothole isn't braking)
+SPEED_G_S = 1.0                       # the car's own acceleration: its speed change over a second
+IMU_AGREE_G = 0.15                    # the motion sensor agrees with that within 0.15 g (Dec 16: 99 % within 0.1)
+IMU_CHECK_S, IMU_AGREE_SHARE = 1.5, 0.75    # ...for 3/4 of its readings within 1.5 s, or isn't trusted then
+IMU_NEAR_S = 0.5                      # a reading's trust comes from the forward reading this close to it
 G_MIN = 0.1                           # smaller peaks aren't worth a point
 CLIMB_STEP_M = 3.0                    # GPS altitude wanders a metre or two: climbs count past this
 SPEEDO_MIN_KPH, SPEEDO_MIN_PAIRS = 50.0, 20
@@ -110,6 +121,18 @@ def _point(kind, t0, t1, text, level="info", **v):
 def _cross(t0, v0, t1, v1, target):
     """When a straight line from (t0, v0) to (t1, v1) passes target."""
     return t1 if v1 == v0 else t0 + (target - v0) * (t1 - t0) / (v1 - v0)
+
+
+def _speed_interp(ts, vs, t):
+    """The car's speed (km/h) at time t, on a straight line between its readings (the first or last
+    reading outside them)."""
+    k = bisect.bisect_left(ts, t)
+    if k == 0:
+        return vs[0]
+    if k >= len(ts):
+        return vs[-1]
+    t0, t1 = ts[k - 1], ts[k]
+    return vs[k] if t1 == t0 else vs[k - 1] + (vs[k] - vs[k - 1]) * (t - t0) / (t1 - t0)
 
 
 def _gear(rpm, kph):
@@ -157,20 +180,44 @@ class _Rows:
 # ---------- acceleration runs ----------
 
 def _runs(rows, ts, vs, gts=(), gvs=()):
-    """The drive's best of each run, by the car's speed, or by the GPS's where it covered one."""
+    """The drive's best of each run, by the car's speed. The GPS times that same run instead where
+    its speed followed the car's all through it (Dec 16: it can hold still for seconds while the car
+    pulls hard, then catch up, which made a 4.3 s run look like 1.9 s)."""
     best = _best_runs(rows, ts, vs, "obd")
-    if len(gts) > 1:
-        best.update(_best_runs(rows, gts, gvs, "gps", GPS_MAX_GAP_S))
+    if len(gts) > 1 and ts:
+        follows = lambda t0, t1: _gps_follows(ts, vs, gts, gvs, t0, t1)
+        for key, g in _best_runs(rows, gts, gvs, "gps", GPS_MAX_GAP_S, follows).items():
+            o = best.get(key)
+            if o is None or (g["t0"] <= o["t1"] + GPS_LAG_S and o["t0"] <= g["t1"] + GPS_LAG_S):
+                best[key] = g
     return [best[k] for k in sorted(best, key=lambda k: (isinstance(k[0], str), k))]
 
 
-def _best_runs(rows, ts, vs, source, max_gap=None):
+def _gps_follows(ts, vs, gts, gvs, t0, t1):
+    """Did the GPS speed (gts, gvs) follow the car's (ts, vs) through a run from t0 to t1, running
+    the same time behind it all through (up to GPS_LAG_S)? Every GPS reading from GPS_LAG_S before
+    the run (they make its start) to its end must be within GPS_AGREE_KPH or GPS_AGREE_PCT of the car's."""
+    a, b = bisect.bisect_left(gts, t0 - GPS_LAG_S), bisect.bisect_right(gts, t1)
+    readings = list(zip(gts[a:b], gvs[a:b]))
+
+    def close(t, gps, lag):
+        car = _speed_interp(ts, vs, t - lag)
+        return abs(gps - car) <= max(GPS_AGREE_KPH, GPS_AGREE_PCT * car)
+
+    lags = [step * GPS_LAG_STEP_S for step in range(int(round(GPS_LAG_S / GPS_LAG_STEP_S)) + 1)]
+    return bool(readings) and any(all(close(t, g, lag) for t, g in readings) for lag in lags)
+
+
+def _best_runs(rows, ts, vs, source, max_gap=None, check=None):
     """{key: point}: the best 0-30/0-60 and distances from a stop, then the rolling runs, timed by
-    the speed readings (ts, vs); with max_gap, only runs without a longer gap between readings."""
+    the speed readings (ts, vs); with max_gap, only runs without a longer gap between readings;
+    with check(t0, t1), only runs it passes."""
     best = {}
     tag = " (GPS)" if source == "gps" else ""
 
     def unbroken(t0, t1):
+        if check is not None and not check(t0, t1):
+            return False
         if max_gap is None:
             return True
         a = max(bisect.bisect_right(ts, t0) - 1, 0)
@@ -290,14 +337,54 @@ def _speed_at(ts, vs, t):
     return vs[k] / KPH_PER_MPH
 
 
-def _braking(d, ts, vs, brakes):
-    """Hard-braking points and their count. Where the motion sensor was recording, braking of
-    0.36 g or more (over half a second) by it; elsewhere, by the speed readings."""
-    its, ig = d.samples["accel_fwd_g"]
+IMU_COLS = ("accel_fwd_g", "accel_side_g", "accel_up_g")
+
+
+def _imu_checked(d, ts, vs):
+    """{column: (times, values)}: the motion sensor's readings from when it agreed with the car.
+
+    Its forward g (over half a second) should match the car's own acceleration from its speed
+    readings (over a second) within IMU_AGREE_G. Where fewer than IMU_AGREE_SHARE of its readings
+    within IMU_CHECK_S do, it was knocked or swinging on its mount, or had shifted and not yet
+    re-learned which way is forward (Dec 16: 0.26 g of braking too much for ten minutes), and none of
+    its readings count then: not braking, launch, cornering or bumps. Without the car's speed,
+    nothing can be checked, so nothing counts."""
+    fts, fg = (list(x) for x in d.samples["accel_fwd_g"])
+    empty = {c: ([], []) for c in IMU_COLS}
+    if not fts or not ts:
+        return empty
+    half = SPEED_G_S / 2
+    agree = []
+    for t, g in zip(fts, _smooth(fts, fg)):
+        car = (_speed_interp(ts, vs, t + half) - _speed_interp(ts, vs, t - half)) / 3.6 / SPEED_G_S / G
+        agree.append(abs(g - car) <= IMU_AGREE_G)
+    pre = [0]
+    for a in agree:
+        pre.append(pre[-1] + a)
+    ok = []
+    for t in fts:
+        a, b = bisect.bisect_left(fts, t - IMU_CHECK_S), bisect.bisect_right(fts, t + IMU_CHECK_S)
+        ok.append((pre[b] - pre[a]) / (b - a) >= IMU_AGREE_SHARE)
+
+    def trusted(t):
+        k = bisect.bisect_left(fts, t)
+        near = [j for j in (k - 1, k) if 0 <= j < len(fts) and abs(fts[j] - t) <= IMU_NEAR_S]
+        return bool(near) and ok[min(near, key=lambda j: abs(fts[j] - t))]
+
+    out = {}
+    for c in IMU_COLS:
+        pairs = [(t, v) for t, v in zip(*d.samples[c]) if trusted(t)]
+        out[c] = ([t for t, _ in pairs], [v for _, v in pairs])
+    return out
+
+
+def _braking(imu, ts, vs, brakes):
+    """Hard-braking points and their count. Where the motion sensor was recording (and agreed with
+    the car), braking of 0.36 g or more (over half a second) by it; elsewhere, by the speed readings."""
+    its, ig = imu["accel_fwd_g"]
     if not its:
         return _brake_points(ts, vs, brakes), len(brakes)
-    its = list(its)
-    sm = _smooth(its, list(ig))
+    sm = _smooth(its, ig)
     events = []                                              # [t0, t1, peak g]
     for t, g in zip(its, sm):
         if g > -IMU_HARD_G:
@@ -320,9 +407,9 @@ def _braking(d, ts, vs, brakes):
     return pts, len(kept) + len(events)
 
 
-def _g_peaks(d, ts, vs):
+def _g_peaks(imu, ts, vs):
     """The drive's hardest braking, acceleration and cornering (each averaged over half a second),
-    and its biggest bump (one row), from the motion sensor."""
+    and its biggest bump (one row), from the motion sensor's trusted readings (_imu_checked)."""
     pts = []
 
     def add(what, t, g, text):
@@ -330,23 +417,23 @@ def _g_peaks(d, ts, vs):
         at = f" at {mph:.0f} mph" if mph is not None else ""
         pts.append(_point("g_peak", t, t, f"{text} {abs(g):.2f} g{at}", what=what, g=_r(abs(g), 2), mph=_r(mph)))
 
-    fts, fg = d.samples["accel_fwd_g"]
+    fts, fg = imu["accel_fwd_g"]
     if fts:
-        fts, sm = list(fts), _smooth(list(fts), list(fg))
+        sm = _smooth(fts, fg)
         k = min(range(len(sm)), key=sm.__getitem__)
         if -sm[k] >= G_MIN:
             add("braking", fts[k], sm[k], "Hardest braking")
         k = max(range(len(sm)), key=sm.__getitem__)
         if sm[k] >= G_MIN:
             add("launch", fts[k], sm[k], "Hardest acceleration")
-    sts, sg = d.samples["accel_side_g"]
+    sts, sg = imu["accel_side_g"]
     if sts:
-        sts, sm = list(sts), _smooth(list(sts), list(sg))
+        sm = _smooth(sts, sg)
         k = max(range(len(sm)), key=lambda k: abs(sm[k]))
         if abs(sm[k]) >= G_MIN:
             side = "left" if sm[k] > 0 else "right"
             add("cornering", sts[k], sm[k], f"Hardest cornering, turning {side},")
-    uts, ug = d.samples["accel_up_g"]
+    uts, ug = imu["accel_up_g"]
     if uts:
         k = max(range(len(ug)), key=lambda k: abs(ug[k]))
         if abs(ug[k]) >= G_MIN:
@@ -592,9 +679,10 @@ def analyze_drive(d, meta=None, drive_id=None):
     events = d.events()
     start = _first_running(rows)
     brakes, accels = _jerks(ts, vs)
-    brake_points, n_brakes = _braking(d, ts, vs, brakes)
+    imu = _imu_checked(d, ts, vs)
+    brake_points, n_brakes = _braking(imu, ts, vs, brakes)
     points = [p for p in (_warmup(rows, start), _battery(rows, start)) if p]
-    points += _runs(rows, ts, vs, gts, gvs) + _pulls(rows, events) + brake_points + _g_peaks(d, ts, vs)
+    points += _runs(rows, ts, vs, gts, gvs) + _pulls(rows, events) + brake_points + _g_peaks(imu, ts, vs)
     points += _facts(rows, ts, vs) + _warnings(events) + _from_meta(meta)
     points.sort(key=lambda p: (p["t0"] is None, p["t0"] or 0.0, KINDS.index(p["kind"])))
     trip = _trip(rows, ts, vs, start, n_brakes, len(accels))

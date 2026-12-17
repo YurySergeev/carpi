@@ -359,27 +359,30 @@ def test_the_cli_backfills_a_folder(tmp_path, capsys):
     assert poi.main(["--logs", str(logs), "--force", "2026-12-15/drive-080000"]) == 0
 
 
-# ---------- GPS and motion sensor (version 2) ----------
+# ---------- GPS and motion sensor (version 2, checked against the car's speed in 3) ----------
 
 SCOLS = COLS + ["gps_speed_kph", "gps_alt_m", "gps_sats", "gps_hdop", "accel_fwd_g", "accel_side_g", "accel_up_g"]
 A = 96.56 / 10                                                     # km/h a second: 0-60 mph in 10.0 s
+G_KPH_S = 9.80665 * 3.6                                            # 1 g in km/h a second
 
 
-def gps_launch(seconds=12.0, idle_s=3.0, sats=9, hdop=0.8, gap=None):
-    """Idle, then a launch: the car's speedometer reads 3 % high (in whole km/h), the GPS reads true."""
+def gps_launch(seconds=12.0, idle_s=3.0, sats=9, hdop=0.8, gap=None, a=A, stuck=None, lag_s=0.0):
+    """Idle, then a launch: the car's speedometer reads 3 % high (in whole km/h), the GPS reads true,
+    lag_s behind; over stuck=(t0, t1) the GPS speed holds still while the car keeps going."""
     rows = [dict(IDLE, gps_speed_kph=0.0, gps_sats=sats, gps_hdop=hdop, gps_alt_m=300) for _ in range(int(idle_s / DT))]
     for k in range(int(seconds / DT)):
-        v = A * k * DT
+        v = a * k * DT
+        t_gps = min(k * DT, stuck[0]) if stuck and k * DT < stuck[1] else k * DT
         r = dict(CRUISE, speed_kph=round(v * 1.03), rpm=1500 + 30 * v, pedal_pct=60, throttle_pct=95,
-                 gps_speed_kph=round(v, 2), gps_sats=sats, gps_hdop=hdop, gps_alt_m=300)
+                 gps_speed_kph=round(max(0.0, a * (t_gps - lag_s)), 2), gps_sats=sats, gps_hdop=hdop, gps_alt_m=300)
         if gap and gap[0] <= k * DT < gap[1]:
             r.update(gps_speed_kph=None, gps_sats=None, gps_hdop=None, gps_alt_m=None)
         rows.append(r)
     return rows
 
 
-def test_the_version_is_2():
-    assert poi.VERSION == 2 and "g_peak" in poi.KINDS
+def test_the_version_is_3():
+    assert poi.VERSION == 3 and "g_peak" in poi.KINDS
     assert {"climb_m", "alt_min_m", "alt_max_m", "speedo_error_pct", "gps_fix_pct"} <= set(poi.TRIP_KEYS)
 
 
@@ -405,15 +408,52 @@ def test_without_gps_runs_say_they_came_from_the_car():
     assert {p["v"]["source"] for p in kinds(doc, "accel")} == {"obd"}
 
 
-def g_drive():
+def runs_of(doc):
+    return {(p["v"]["from_mph"], p["v"]["to_mph"]): p for p in kinds(doc, "accel")}
+
+
+def test_gps_speed_that_falls_behind_the_cars_doesnt_time_the_run():
+    """Dec 16: the GPS's speed held still for seconds while the car pulled hard, then caught up, and
+    "30-50 mph in 1.9 s (GPS)" was really 4.3 s. The car's speed times such a run."""
+    runs = runs_of(poi.analyze_text(csv_text(gps_launch(stuck=(4.0, 6.0)), SCOLS)))
+    r = runs[(30, 50)]
+    assert r["v"]["source"] == "obd" and r["v"]["s"] == pytest.approx(20 * 1.609344 / (A * 1.03), abs=0.15)
+    assert runs[(0, 60)]["v"]["source"] == "obd"
+    assert runs[(50, 70)]["v"]["source"] == "gps"            # after it caught up, the GPS still times runs
+
+
+def test_gps_a_steady_second_behind_still_times_runs():
+    r = runs_of(poi.analyze_text(csv_text(gps_launch(lag_s=1.0), SCOLS)))[(0, 60)]
+    assert r["v"]["source"] == "gps" and r["v"]["s"] == pytest.approx(10.0, abs=0.1)
+
+
+def test_a_slower_gps_run_elsewhere_doesnt_replace_the_cars_best():
+    rows = gps_launch(stuck=(4.0, 6.0))
+    v = rows[-1]["speed_kph"]
+    while v > 0:                                             # slow down to a stop, then a gentle launch
+        v = max(0, v - 10 * DT)
+        rows.append(dict(CRUISE, speed_kph=round(v), gps_speed_kph=round(v / 1.03, 2), gps_sats=9, gps_hdop=0.8,
+                         gps_alt_m=300))
+    rows += gps_launch(seconds=24.0, a=A / 2)
+    r = runs_of(poi.analyze_text(csv_text(rows, SCOLS)))[(30, 50)]
+    assert r["v"]["source"] == "obd" and r["v"]["s"] == pytest.approx(20 * 1.609344 / (A * 1.03), abs=0.15)
+
+
+LAUNCH_G = 0.42
+
+
+def g_drive(brake_g=0.62):
     """Cruise at 50 km/h with a firm launch, a hard left turn, a pothole and a hard stop."""
     rows = [dict(CRUISE, speed_kph=50, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(40)]
-    rows += [dict(CRUISE, speed_kph=50 + k, accel_fwd_g=0.42, accel_side_g=0.0, accel_up_g=0.0) for k in range(10)]
-    rows += [dict(CRUISE, speed_kph=60, accel_fwd_g=0.0, accel_side_g=0.55, accel_up_g=0.0) for _ in range(10)]
-    rows += [dict(CRUISE, speed_kph=60, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.85)]
-    rows += [dict(CRUISE, speed_kph=60, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(10)]
-    rows += [dict(CRUISE, speed_kph=max(0, round(60 - 22 * k * DT)), accel_fwd_g=-0.62, accel_side_g=0.0,
-                  accel_up_g=0.0) for k in range(21)]
+    rows += [dict(CRUISE, speed_kph=round(50 + LAUNCH_G * G_KPH_S * k * DT), accel_fwd_g=LAUNCH_G, accel_side_g=0.0,
+                  accel_up_g=0.0) for k in range(23)]
+    top = rows[-1]["speed_kph"]
+    rows += [dict(CRUISE, speed_kph=top, accel_fwd_g=0.0, accel_side_g=0.55, accel_up_g=0.0) for _ in range(10)]
+    rows += [dict(CRUISE, speed_kph=top, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.85)]
+    rows += [dict(CRUISE, speed_kph=top, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(10)]
+    rate = brake_g * G_KPH_S                                 # km/h a second
+    rows += [dict(CRUISE, speed_kph=max(0, round(top - rate * k * DT)), accel_fwd_g=-brake_g, accel_side_g=0.0,
+                  accel_up_g=0.0) for k in range(int(top / rate / DT) + 1)]
     rows += [dict(IDLE, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(20)]
     return rows
 
@@ -423,22 +463,66 @@ def test_the_hardest_g_of_each_kind():
     g = {p["v"]["what"]: p for p in kinds(doc, "g_peak")}
     assert set(g) == {"braking", "launch", "cornering", "bump"}
     assert g["braking"]["v"]["g"] == pytest.approx(0.62, abs=0.01) and "braking" in g["braking"]["text"]
-    assert g["launch"]["v"]["g"] == pytest.approx(0.42, abs=0.01)
+    assert g["launch"]["v"]["g"] == pytest.approx(LAUNCH_G, abs=0.01)
     assert g["cornering"]["v"]["g"] == pytest.approx(0.55, abs=0.01) and "left" in g["cornering"]["text"]
     assert g["bump"]["v"]["g"] == pytest.approx(0.85, abs=0.01)
-    assert g["cornering"]["v"]["mph"] == pytest.approx(60 / 1.609344, abs=1)
+    assert g["cornering"]["v"]["mph"] == pytest.approx(92 / 1.609344, abs=1)
 
 
 def test_hard_braking_comes_from_the_motion_sensor_when_its_there():
     doc = poi.analyze_text(csv_text(g_drive(), SCOLS))
     [b] = kinds(doc, "hard_brake")
     assert b["v"]["source"] == "imu" and b["v"]["peak_g"] == pytest.approx(0.62, abs=0.01)
-    assert b["v"]["from_mph"] == pytest.approx(37, abs=2) and doc["trip"]["hard_brakes"] == 1
+    assert b["v"]["from_mph"] == pytest.approx(57, abs=2) and doc["trip"]["hard_brakes"] == 1
+
+
+def imu_rows(n, kph, fwd=0.0, side=0.0, up=0.0):
+    return [dict(CRUISE, speed_kph=kph, accel_fwd_g=fwd, accel_side_g=side, accel_up_g=up) for _ in range(n)]
+
+
+def test_a_knock_the_cars_speed_doesnt_show_isnt_hard_braking():
+    rows = imu_rows(40, 60) + imu_rows(15, 60, fwd=-0.45) + imu_rows(40, 60)    # steady 60 km/h throughout
+    doc = poi.analyze_text(csv_text(rows, SCOLS))
+    assert kinds(doc, "hard_brake") == [] and doc["trip"]["hard_brakes"] == 0
+    assert "braking" not in {p["v"]["what"] for p in kinds(doc, "g_peak")}
+
+
+def test_a_sensor_knocked_off_true_counts_only_once_it_reads_right_again():
+    """Dec 16: the sensor tipped on its mount and read 0.26 g of braking too much for ten minutes,
+    so gentle stops looked hard, until it re-learned its mounting at a stop."""
+    bias = -0.26
+    rows = imu_rows(150, 50, fwd=bias)
+    v = 50.0
+    while v > 0:                                             # a gentle stop: 0.23 g, read as 0.49 g
+        v = max(0.0, v - 8 * DT)
+        rows.append(dict(CRUISE, speed_kph=round(v), accel_fwd_g=round(-8 / G_KPH_S + bias, 3), accel_side_g=0.0,
+                         accel_up_g=0.0))
+    rows += [dict(IDLE, accel_fwd_g=bias, accel_side_g=0.0, accel_up_g=0.0) for _ in range(60)]
+    rows += [dict(IDLE, accel_fwd_g=0.0, accel_side_g=0.0, accel_up_g=0.0) for _ in range(40)]   # re-learned
+    for k in range(40):                                      # then a real 0.3 g launch, read right
+        rows.append(dict(CRUISE, speed_kph=round(0.3 * G_KPH_S * k * DT), accel_fwd_g=0.3, accel_side_g=0.0,
+                         accel_up_g=0.0))
+    doc = poi.analyze_text(csv_text(rows, SCOLS))
+    assert kinds(doc, "hard_brake") == [] and doc["trip"]["hard_brakes"] == 0
+    g = {p["v"]["what"]: p["v"]["g"] for p in kinds(doc, "g_peak")}
+    assert "braking" not in g and g["launch"] == pytest.approx(0.3, abs=0.02)
+
+
+def test_a_jolt_isnt_the_hardest_acceleration_or_a_bump():
+    """Dec 16: the sensor swung on its cable in a turn: 0.95 g "forward" and 0.7 g "up" for 1.5 s."""
+    rows = imu_rows(40, 30)
+    for k in range(46):                                      # a gentle 0.2 g pull for 6 s
+        jolt = 15 <= k < 27
+        rows.append(dict(CRUISE, speed_kph=round(30 + 0.2 * G_KPH_S * k * DT), accel_fwd_g=0.95 if jolt else 0.2,
+                         accel_side_g=-0.4 if jolt else 0.0, accel_up_g=-0.7 if jolt else 0.0))
+    rows += imu_rows(40, rows[-1]["speed_kph"])
+    g = {p["v"]["what"]: p["v"]["g"] for p in kinds(poi.analyze_text(csv_text(rows, SCOLS)), "g_peak")}
+    assert g["launch"] == pytest.approx(0.2, abs=0.02)
+    assert "bump" not in g and "cornering" not in g
 
 
 def test_firm_but_not_hard_braking_isnt_hard_by_the_motion_sensor():
-    rows = [dict(r, accel_fwd_g=-0.30) if r.get("accel_fwd_g") == -0.62 else r for r in g_drive()]
-    doc = poi.analyze_text(csv_text(rows, SCOLS))
+    doc = poi.analyze_text(csv_text(g_drive(brake_g=0.30), SCOLS))
     assert kinds(doc, "hard_brake") == [] and doc["trip"]["hard_brakes"] == 0
 
 
