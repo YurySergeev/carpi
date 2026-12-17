@@ -143,6 +143,21 @@ def test_the_health_figure_has_a_row_per_metric_and_a_verdict_each():
     assert len(fig.layout.shapes) == 2                     # a normal band for each metric with a verdict
     assert sum(t.showlegend for t in fig.data) == 2
     assert "%H" not in "".join(t.hovertemplate for t in fig.data)     # dates only
+
+
+def test_the_health_figure_judges_weather_measures_at_the_latest_temperature():
+    from types import SimpleNamespace as NS
+    from carpi_app.views.health import build
+    drives = [NS(id=f"d{i}", start=f"2026-11-{i + 1:02d}T12:00:00", tag="baseline",
+                 health={"charge_v": 14.2, "idle_trim": 7.0 if i < 15 else 1.0, "warmup_min": None,
+                         "rear_o2_trim": 0.5, "misfires": None, "ambient_c": 15.0 if i < 15 else -3.0})
+              for i in range(20)]
+    fig, verdicts, meta = build(drives)
+    v = {label: (text, flag) for label, text, flag in verdicts}
+    assert v["Idle fuel trim"] == ("not enough drives near -3 °C yet: 0 of 10", None)
+    assert v["Rear O2 trim (catalyst)"][1] == "steady"
+    assert all("%{customdata}" in t.hovertemplate for t in fig.data)
+    assert {"15 °C", "-3 °C"} <= {c for t in fig.data for c in t.customdata}
     assert build([])[1] == []
 
 

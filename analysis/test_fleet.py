@@ -112,13 +112,16 @@ def test_no_drives_gives_an_empty_story():
 
 # ---------- health over time ----------
 
-def _healthy(folder, day, volts=14.2, misfires=None):
-    """A drive with 2 minutes of warm idle and charging voltage; misfires: this-cycle counts for the .json."""
+def _healthy(folder, day, volts=14.2, misfires=None, ambient=None):
+    """A drive with 2 minutes of warm idle and charging voltage; misfires: this-cycle counts for the .json;
+    ambient: its outside temperature (°C)."""
     path = _drive(folder, f"{day}/drive-100000.csv", idle_rows=1200,
                   meta={"start": f"{day}T10:00:00", **({"car": {"misfires": {"this_cycle": misfires}}}
                                                          if misfires is not None else {})})
     df = __import__("pandas").read_csv(path)
     df["volts"] = volts
+    if ambient is not None:
+        df["ambient_c"] = ambient
     df.to_csv(path, index=False)
     return path
 
@@ -129,7 +132,8 @@ def test_health_has_one_point_per_drive_by_date_and_never_a_time(tmp_path):
     assert list(health) == ["charge_v"]                      # nothing else measurable in these drives
     h = health["charge_v"]
     assert h["label"] == "Charging voltage" and h["unit"] == "V"
-    assert h["points"] == [["2026-10-01", 14.01, 0], ["2026-10-02", 14.02, 0], ["2026-10-03", 14.03, 0]]
+    assert h["points"] == [["2026-10-01", 14.01, 0, None], ["2026-10-02", 14.02, 0, None],
+                           ["2026-10-03", 14.03, 0, None]]                # [day, value, group, outside °C]
     assert h["flag"] is None and h["verdict"] == "not enough drives yet"
     assert not re.search(r"\d{1,2}:\d{2}", json.dumps(health))
 
@@ -140,6 +144,13 @@ def test_health_judges_the_latest_drives_against_the_earlier_ones(tmp_path):
     assert (h["normal"], h["recent"], h["flag"]) == (14.2, 13.2, "lower")
     assert h["verdict"] == "lower than normal: 13.2 V (normal 14.2 V)"
     assert h["band"][0] < 14.2 < h["band"][1]
+
+
+def test_health_judges_weather_measures_at_the_latest_drives_temperature(tmp_path):
+    paths = [_healthy(tmp_path, f"2026-10-{d:02d}", ambient=15 if d <= 12 else -3) for d in range(1, 18)]
+    h = {h["key"]: h for h in ca.fleet(paths)["health"]}["charge_v"]
+    assert (h["points"][0][3], h["points"][-1][3]) == (15.0, -3.0)
+    assert h["flag"] is None and h["verdict"] == "not enough drives near -3 °C yet: 0 of 10"
 
 
 def test_misfires_join_once_five_drives_have_them(tmp_path):

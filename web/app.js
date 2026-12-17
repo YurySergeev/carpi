@@ -405,10 +405,11 @@ function drawHealthChart(svg, h, [d0, d1], W) {
   nodes.push(svgEl("text", { class: "tick", x: pad.left, y: H - 4, "text-anchor": "start" }, fmtDay(first)));
   if (d1 > d0) nodes.push(svgEl("text", { class: "tick", x: W - pad.right, y: H - 4, "text-anchor": "end" }, fmtDay(last)));
   const recentFrom = h.points.length - HEALTH_RECENT;
-  h.points.forEach(([date, value], i) => {
+  h.points.forEach(([date, value, , temp], i) => {
     const dot = svgEl("circle", { class: i >= recentFrom ? "dot dot--recent" : "dot",
       cx: x(date).toFixed(1), cy: y(value).toFixed(1), r: 3 });
-    dot.append(svgEl("title", {}, `${fmtDate(date)} · ${num(value, h.digits)}${unit}`));
+    const outside = temp == null ? "" : ` · ${Math.round(temp) || 0} °C outside`;   // never "-0"
+    dot.append(svgEl("title", {}, `${fmtDate(date)} · ${num(value, h.digits)}${unit}${outside}`));
     nodes.push(dot);
   });
   svg.setAttribute("aria-label", `${h.label}, ${plural(h.points.length, "drive")}: ${h.verdict}.`);

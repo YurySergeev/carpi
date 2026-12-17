@@ -321,15 +321,16 @@ def fleet(paths):
 
 def health_story(healths):
     """[(day, group, health.drive_metrics)] -> one chart per metric that has drives: its points by date
-    ([day, value, group]), the car's normal band and the verdict on the latest drives. Dates only."""
+    ([day, value, group, outside °C or None]), the car's normal band and the verdict on the latest drives
+    (for the weather-dependent metrics, against earlier drives at a similar temperature). Dates only."""
     healths = sorted(healths, key=lambda h: h[0])           # stable: same-day drives keep their file order
     out = []
     for key in HEALTH_CHARTS:
-        pts = [[day, m[key], g] for day, g, m in healths if m[key] is not None]
+        pts = [[day, m[key], g, m.get("ambient_c")] for day, g, m in healths if m[key] is not None]
         if not pts or (key == "misfires" and len(pts) < MIN_MISFIRE_DRIVES):
             continue
         label, unit, digits, _ = health.METRICS[key]
-        d = health.drift([p[1] for p in pts], key)
+        d = health.drift([p[1] for p in pts], key, [p[3] for p in pts])
         out.append({"key": key, "label": label, "unit": unit, "digits": digits, "points": pts, **d,
                     "verdict": health.verdict(key, d)})
     return out

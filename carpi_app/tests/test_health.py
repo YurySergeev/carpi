@@ -66,9 +66,15 @@ def test_misfires_come_from_the_drives_car_record():
 
 
 def test_metrics_are_plain_json_numbers():
-    m = health.drive_metrics(drive(coolant=np.linspace(20, 95, 900), lt_o2s2_trim_pct=0.8))
-    assert set(m) == set(health.METRICS)
+    m = health.drive_metrics(drive(coolant=np.linspace(20, 95, 900), lt_o2s2_trim_pct=0.8, ambient_c=5.0))
+    assert set(m) == set(health.METRICS) | {"ambient_c"}
     assert all(v is None or type(v) in (int, float) for v in m.values())
+
+
+def test_the_drives_outside_temperature_comes_with_its_numbers():
+    temps = np.r_[np.full(450, -4.0), np.full(450, -2.0)]
+    assert health.drive_metrics(drive(ambient_c=temps))["ambient_c"] == -3.0
+    assert health.drive_metrics(drive())["ambient_c"] is None
 
 
 # ---------- drift ----------
@@ -101,8 +107,58 @@ def test_a_rise_is_flagged_higher():
 
 
 def test_too_few_drives_give_no_verdict():
-    assert health.drift([14.2] * 14, "charge_v") == {"normal": None, "band": None, "recent": None, "flag": None}
+    assert health.drift([14.2] * 14, "charge_v") == {"normal": None, "band": None, "recent": None, "flag": None,
+                                                     "temp_c": None, "n_normal": None}
     assert health.drift([None] * 20, "charge_v")["flag"] is None
+
+
+# ---------- drift at a similar outside temperature ----------
+
+WARM, COLD = 15.0, -3.0
+
+
+def test_weather_measures_are_judged_against_drives_at_a_similar_temperature():
+    values, temps = [7.0] * 12 + [1.0] * 15, [WARM] * 12 + [COLD] * 15     # autumn 7 %, winter a steady 1 %
+    d = health.drift(values, "idle_trim", temps)
+    assert (d["flag"], d["normal"], d["recent"], d["temp_c"], d["n_normal"]) == ("steady", 1.0, 1.0, -3.0, 10)
+    assert health.drift(values, "idle_trim")["flag"] == "lower"              # what winter looked like before
+
+
+def test_too_few_drives_at_the_latest_temperature_give_no_verdict_yet():
+    d = health.drift([7.0] * 20 + [1.0] * 5, "idle_trim", [WARM] * 19 + [COLD] * 6)
+    assert d["flag"] is None and d["band"] is None
+    assert (d["temp_c"], d["n_normal"], d["recent"]) == (-3.0, 1, 1.0)
+
+
+def test_within_5_degrees_counts_as_similar():
+    temps = [2.0] * 10 + [10.0] * 10 + [COLD] * 5                         # 2 °C is 5 from -3 °C; 10 °C isn't
+    d = health.drift([1.0] * 10 + [9.0] * 10 + [1.0] * 5, "idle_trim", temps)
+    assert (d["normal"], d["n_normal"], d["flag"]) == (1.0, 10, "steady")
+
+
+def test_drives_without_a_temperature_are_left_out_of_a_matched_normal():
+    d = health.drift([9.0] * 10 + [1.0] * 15, "idle_trim", [None] * 10 + [COLD] * 15)
+    assert (d["normal"], d["n_normal"], d["flag"]) == (1.0, 10, "steady")
+
+
+def test_without_temperatures_the_comparison_is_as_before():
+    values = [7.0] * 15 + [1.0] * 5
+    d = health.drift(values, "idle_trim", [WARM] * 15 + [None] * 5)
+    assert d == health.drift(values, "idle_trim")
+    assert (d["flag"], d["temp_c"], d["n_normal"]) == ("lower", None, 15)
+
+
+def test_measures_the_weather_doesnt_move_ignore_temperature():
+    d = health.drift([0.6] * 20, "rear_o2_trim", [WARM] * 15 + [COLD] * 5)
+    assert (d["flag"], d["temp_c"], d["n_normal"]) == ("steady", None, 15)
+
+
+def test_verdicts_name_the_temperature_they_were_judged_at():
+    d = health.drift([14.5] * 12 + [14.6] * 5, "charge_v", [-2.6] * 17)
+    assert health.verdict("charge_v", d) == "steady at 14.6 V (normal 14.5 V at around -3 °C, 12 drives)"
+    d = health.drift([7.0] * 20 + [1.0] * 5, "idle_trim", [WARM] * 19 + [COLD] * 6)
+    assert health.verdict("idle_trim", d) == "not enough drives near -3 °C yet: 1 of 10"
+    assert health.temp_text(-0.4) == "0 °C" and health.temp_text(None) == "no temperature"
 
 
 def test_tiny_wobbles_never_flag_thanks_to_the_floor():

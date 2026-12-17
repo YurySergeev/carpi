@@ -14,7 +14,7 @@ import pandas as pd
 from . import config, dyno, filters, health
 from .channels import DERIVED, add_derived
 
-SUMMARY_VERSION = 5      # 3: per-drive health numbers (health.py); 4: dyno pulls (dyno.py); 5: their method
+SUMMARY_VERSION = 6      # 3: per-drive health numbers (health.py); 4: dyno pulls (dyno.py); 5: their method; 6: outside temp
 
 
 @dataclass

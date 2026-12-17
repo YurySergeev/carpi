@@ -23,7 +23,7 @@ def build(drives):
     for row, key in enumerate(keys, start=1):
         label, unit, digits, _ = health.METRICS[key]
         have = [d for d in drives if (d.health or {}).get(key) is not None]
-        d = health.drift([x.health[key] for x in have], key)
+        d = health.drift([x.health[key] for x in have], key, [x.health.get("ambient_c") for x in have])
         verdicts.append((label, health.verdict(key, d), d["flag"]))
         for i, tag in enumerate(tags):
             pts = [x for x in have if x.tag == tag]
@@ -31,9 +31,10 @@ def build(drives):
                 continue
             fig.add_trace(go.Scatter(
                 x=[pd.Timestamp(x.start).normalize() for x in pts], y=[x.health[key] for x in pts],
+                customdata=[health.temp_text(x.health.get("ambient_c")) for x in pts],
                 mode="markers", name=tag, legendgroup=tag, showlegend=tag not in _shown(fig),
                 marker=dict(size=7, color=config.color(i)),
-                hovertemplate=f"%{{x|%b %d, %Y}} · {tag}<br>%{{y:.{digits}f}} {unit}<extra></extra>"),
+                hovertemplate=f"%{{x|%b %d, %Y}} · {tag}<br>%{{y:.{digits}f}} {unit} · %{{customdata}}<extra></extra>"),
                 row=row, col=1)
             meta.append([x.id for x in pts])
         if d["band"]:          # after the points: Plotly leaves shapes off a subplot that has none yet
@@ -59,6 +60,8 @@ class Health(View):
             html.Div("Every drive, one number each. The grey band is where most drives fell before the latest 5 "
                      "(this car's own normal; it needs 10+ drives with the value). The verdict says whether the "
                      "latest 5 drives' median has moved from normal by more than drive-to-drive scatter explains. "
+                     "Warm-up time, charging voltage and idle fuel trim change with the weather, so for them normal "
+                     "is only the earlier drives within 5 °C of the latest drives' outside temperature. "
                      "Click a point to open that drive. The sidebar's drive picks don't apply here.",
                      className="ctl-hint"),
             html.Ul(id="health-verdicts", className="health-verdicts"),
