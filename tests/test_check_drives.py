@@ -69,6 +69,17 @@ def test_new_metadata_keys_pass(tree):
     assert cd.problems(tree) == []
 
 
+def test_several_values_per_request_and_drive_parts_pass(tree):
+    _meta(tree, per_request=6, batch_fallback_s=None, ended_by="part_full")
+    assert cd.problems(tree) == []
+    _meta(tree, per_request=1, batch_fallback_s=412.3, follows="2026-09-26/drive-223818.csv")
+    assert cd.problems(tree) == []
+
+
+def test_drive_files_up_to_45_mb_pass():
+    assert cd.MAX_CSV == 45_000_000                         # 40 MB parts (carpi_logger.PART_MB) and room
+
+
 PI = {"logger_up_s": 11.8, "drive_start_s": 34.0, "power_flags": ["under-voltage", "throttled"],
       "under_voltage_first_s": 12.5, "cpu_temp_max_c": 61.2}
 
@@ -189,6 +200,9 @@ def test_oversized_csv_fails(tree, monkeypatch):
     ({"start": "2026-09-26T18:13:49", "rows": "many"}, "'rows'"),
     ({"start": "2026-09-26T18:13:49", "weights": {"0C": "<b>"}}, "'weights'"),
     ({"start": "2026-09-26T18:13:49", "supported_pids": ["0C"] * 300}, "'supported_pids'"),
+    ({"start": "2026-09-26T18:13:49", "per_request": "six"}, "'per_request'"),
+    ({"start": "2026-09-26T18:13:49", "per_request": 7}, "'per_request'"),
+    ({"start": "2026-09-26T18:13:49", "batch_fallback_s": "soon"}, "'batch_fallback_s'"),
 ])
 def test_bad_metadata_fails(tree, meta, fragment):
     (tree / "2026-09-26" / "drive-231349.json").write_text(json.dumps(meta))

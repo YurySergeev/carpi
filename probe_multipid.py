@@ -2,9 +2,10 @@
 """
 probe_multipid.py - one-time check: does this engine answer several OBD-II values in one request?
 
-CarPi asks for one value per request today: about 100 requests a second at ~10 ms each, about 7.6
+CarPi used to ask for one value per request: about 100 requests a second at ~10 ms each, about 7.6
 rows a second. OBD-II on CAN (SAE J1979) lets one request name up to six PIDs, answered in one
-reply. If this engine does that, the logger can read the same values in far fewer requests.
+reply. This engine does (Dec 17, 2026: 12 values in 40 ms instead of 120 ms), so the logger now reads
+this way (carpi_logger.RowReader). The check stays for another car or after an ECU update.
 
 What it sends to the car, and nothing else (standard OBD-II Mode 01, read-only, like any scan tool):
   01 00 / 20 / 40 / 60   which values the engine supports
@@ -61,22 +62,7 @@ def chunks(pids, k):
     return [pids[i:i + k] for i in range(0, len(pids), k)]
 
 
-def parse_many(payload, lengths):
-    """A Mode 01 reply (41 pid data pid data ...) -> {pid: data bytes}. ValueError if it isn't one,
-    names a PID with no known length, or is cut short."""
-    if not payload or payload[0] != 0x41:
-        raise ValueError("not a Mode 01 reply")
-    out, i = {}, 1
-    while i < len(payload):
-        pid = payload[i]
-        if pid not in lengths:
-            raise ValueError(f"PID 0x{pid:02X} with no known length")
-        n = lengths[pid]
-        if i + 1 + n > len(payload):
-            raise ValueError(f"PID 0x{pid:02X} cut short")
-        out[pid] = bytes(payload[i + 1:i + 1 + n])
-        i += 1 + n
-    return out
+parse_many = cl.split_reply      # a Mode 01 reply with several values -> {pid: data}
 
 
 def ask_many(engine, pids, lengths):

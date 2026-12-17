@@ -96,6 +96,30 @@ def u16(d, i):
     return d[i] * 256 + d[i + 1]
 
 
+DEFAULT_HZ = 20.0       # max rows a second (several values per request make ~15-20 possible)
+PART_MB = 40.0          # a drive's CSV this big ends and the drive goes on in a new part ("follows")
+MAX_PER_REQUEST = 6     # SAE J1979: one Mode 01 request on CAN names at most six PIDs
+BATCH_GIVE_UP = 3       # failed batches in a row before the rest of the drive goes one value at a time
+
+
+def split_reply(payload, lengths):
+    """A Mode 01 reply (41 pid data pid data ...) -> {pid: data}. ValueError if it isn't one, names a
+    PID without a known length, or is cut short."""
+    if not payload or payload[0] != 0x41:
+        raise ValueError("not a Mode 01 reply")
+    out, i = {}, 1
+    while i < len(payload):
+        pid = payload[i]
+        if pid not in lengths:
+            raise ValueError(f"PID 0x{pid:02X} has no known length")
+        n = lengths[pid]
+        if i + 1 + n > len(payload):
+            raise ValueError(f"PID 0x{pid:02X} cut short")
+        out[pid] = bytes(payload[i + 1:i + 1 + n])
+        i += 1 + n
+    return out
+
+
 FUEL_STATUS = {1, 2, 4, 8, 16}
 
 
@@ -512,6 +536,18 @@ class Engine:
             return p[2:]
         return None
 
+    def request_many(self, pids, lengths):
+        """One Mode 01 request for 2-6 PIDs (lengths: each one's reply length). {pid: data} with every
+        one of them, or None: no reply, refused, unreadable, or some missing."""
+        if not 2 <= len(pids) <= MAX_PER_REQUEST:
+            raise ValueError(f"2 to {MAX_PER_REQUEST} PIDs per request")
+        p = self._transact([0x01] + list(pids))
+        try:
+            got = split_reply(p, lengths) if p is not None else None
+        except ValueError:
+            return None
+        return got if got is not None and set(got) == set(pids) else None
+
     def read_codes(self, service):
         """Trouble codes: service 0x03 (stored) or 0x07 (pending), read-only. A list, or None."""
         if service not in CODE_SERVICES.values():
@@ -561,6 +597,49 @@ class Engine:
                 break
             base += 0x20
         return pids
+
+
+class RowReader:
+    """Reads a row's PIDs, up to MAX_PER_REQUEST per request (the engine answers them in one reply),
+    split by the reply lengths learned at the drive's start (one request each; a PID that doesn't
+    answer then is always asked alone). A failed request is reread one PID at a time; BATCH_GIVE_UP
+    failures in a row send the rest of the drive one at a time (per_request 1, fallback_s: when)."""
+
+    def __init__(self, engine, pids):
+        self.engine = engine
+        self.lengths = {}
+        for pid in pids:
+            data = engine.request(pid)
+            if data is not None:
+                self.lengths[pid] = len(data)
+        self.per_request, self.failures, self.fallback_s = MAX_PER_REQUEST, 0, None
+
+    def read(self, pids, elapsed):
+        """{pid: data bytes} for the PIDs that answered. elapsed: seconds into the drive."""
+        out = {}
+        alone = [p for p in pids if p not in self.lengths]
+        batch = [p for p in pids if p in self.lengths]
+        for i in range(0, len(batch), MAX_PER_REQUEST):
+            group = batch[i:i + MAX_PER_REQUEST]
+            if self.per_request == 1 or len(group) == 1:
+                alone += group
+                continue
+            got = self.engine.request_many(group, self.lengths)
+            if got is None:
+                alone += group
+                self.failures += 1
+                if self.failures >= BATCH_GIVE_UP:
+                    self.per_request, self.fallback_s = 1, round(elapsed, 1)
+                    log(f"the engine stopped answering several values per request: one at a time from "
+                        f"{elapsed:.0f} s into the drive")
+            else:
+                self.failures = 0
+                out.update(got)
+        for pid in alone:
+            data = self.engine.request(pid)
+            if data is not None:
+                out[pid] = data
+        return out
 
 
 def read_tag(path):
@@ -638,7 +717,8 @@ def save_supported(args, supported):
 
 def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=None):
     """Log one drive (or one segment of it). Returns (how it ended, CSV name or None if nothing
-    was saved). Ends on engine silence or, with "preset_change", when the active preset changes.
+    was saved). Ends on engine silence; with "preset_change" when the active preset changes, or
+    "part_full" when the CSV reaches --part-mb (the drive then goes on in a new file that "follows").
     up_s: when the logger came up, in seconds after the kernel started (for the "pi" record).
     sensors: the GPS / motion sensor (carpi_sensors.Sensors); None = none fitted."""
     live = live or LiveFile(None)
@@ -656,6 +736,7 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
     pids = list(weights)
     top = max(weights.values())
     schedule = carpi_presets.Schedule(weights)
+    reader = RowReader(engine, pids)      # learns each value's reply length: one request each
     columns = ["time", "elapsed_s", "clock_ok"] + [c for p in pids for c, _ in PIDS[p]]
 
     daydir = Path(args.logdir).expanduser() / f"{started:%Y-%m-%d}"
@@ -673,6 +754,8 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
         "weights": {f"{p:02X}": w for p, w in weights.items()},
         "fast_pids": [f"{p:02X}" for p in pids if weights[p] == top],     # read on every row
         "slow_pids": [f"{p:02X}" for p in pids if weights[p] < top],
+        "per_request": reader.per_request,   # values per request (1 once the engine stopped taking several)
+        "batch_fallback_s": None,            # seconds into the drive when that happened
     }
     if follows:
         meta["follows"] = follows
@@ -707,10 +790,8 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
             while True:
                 loop_start = time.monotonic()
                 row = {}
-                for pid in schedule.next_row():
-                    data = engine.request(pid)
-                    if data is None:
-                        continue
+                per_request = reader.per_request
+                for pid, data in reader.read(schedule.next_row(), loop_start - t0).items():
                     for col, decode in PIDS[pid]:
                         try:
                             value = decode(data)
@@ -718,6 +799,9 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
                             value = None
                         if value is not None:
                             row[col] = round(value, 3)
+                if reader.per_request != per_request:
+                    meta.update(per_request=reader.per_request, batch_fallback_s=reader.fallback_s)
+                    write_meta(meta_path, meta)
                 now = time.monotonic()
                 if row:
                     row["time"] = datetime.now().isoformat(timespec="milliseconds")
@@ -745,6 +829,10 @@ def log_drive(engine, args, status, follows=None, live=None, up_s=None, sensors=
                     if current is not None and current != source:
                         log(f"preset changed to '{current['name']}'; starting a new file")
                         ended_by = "preset_change"
+                        break
+                    if os.fstat(f.fileno()).st_size >= args.part_mb * 1e6:
+                        log(f"this part reached {args.part_mb:g} MB; the drive goes on in a new file")
+                        ended_by = "part_full"
                         break
                     if "publish" not in meta and not carpi_sync.read_settings(upload_file)["publish"]:
                         meta["publish"] = False          # off at any moment = private, even if back on later
@@ -848,7 +936,7 @@ def run(args):
             if engine.detect():
                 ended_by, follows = log_drive(engine, args, status, live=live, up_s=up_s, sensors=sensors)
                 drives += 1
-                while ended_by == "preset_change":    # engine still running: no re-detect needed
+                while ended_by in ("preset_change", "part_full"):    # engine still running: no re-detect
                     ended_by, follows = log_drive(engine, args, status, follows, live=live, up_s=up_s,
                                                   sensors=sensors)
                     drives += 1
@@ -880,7 +968,9 @@ def main():
                     help="upload settings from the phone; with publishing off, drives are marked private")
     ap.add_argument("--end-after", type=float, default=8.0,
                     help="seconds of engine silence that end a drive")
-    ap.add_argument("--hz", type=float, default=10.0, help="max rows per second")
+    ap.add_argument("--hz", type=float, default=DEFAULT_HZ, help="max rows per second")
+    ap.add_argument("--part-mb", type=float, default=PART_MB,
+                    help="a drive's CSV this big ends and the drive goes on in a new file")
     ap.add_argument("--once", action="store_true", help="exit after one drive (testing)")
     args = ap.parse_args()
     signal.signal(signal.SIGTERM, _stop)   # systemd stop/shutdown -> close the CSV cleanly

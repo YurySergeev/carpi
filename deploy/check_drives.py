@@ -33,7 +33,7 @@ LEGACY = re.compile(r"drive-\d{4}-\d{2}-\d{2}_\d{6}\.(csv|json)")
 POI = re.compile(r"poi/(\d{4}-\d{2}-\d{2}/drive-\d{6}(?:-\d+)?|drive-\d{4}-\d{2}-\d{2}_\d{6})\.json")
 TRACK = re.compile(r"gps/\d{4}-\d{2}-\d{2}/track-\d{6}(-\d+)?\.csv")
 TRACK_COLUMNS = list(carpi_sensors.TRACK_COLUMNS)
-MAX_CSV, MAX_JSON = 20_000_000, 64_000
+MAX_CSV, MAX_JSON = 45_000_000, 64_000                  # the logger splits a drive at 40 MB (PART_MB)
 COLUMNS = ({"time", "elapsed_s", "clock_ok"} | {c for *_, cols in carpi_presets.CATALOG.values() for c in cols}
            | set(carpi_sensors.COLUMNS))
 assert not any(carpi_sensors.is_position(c) for c in COLUMNS), "a drive column could hold a position"
@@ -186,6 +186,8 @@ META = {                       # key -> check; anything else in a drive's .json 
     "utc_offset": lambda v: isinstance(v, str) and OFFSET.fullmatch(v) is not None,
     "publish": lambda v: isinstance(v, bool), "complete": lambda v: isinstance(v, bool),
     "rows": _number, "duration_s": _number,
+    "per_request": lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 6,
+    "batch_fallback_s": lambda v: v is None or _number(v),
     "supported_pids": _short_list, "fast_pids": _short_list, "slow_pids": _short_list,
     "preset": lambda v: isinstance(v, dict) and set(v) <= {"id", "name"} and all(_text(x) for x in v.values()),
     "weights": lambda v: isinstance(v, dict) and len(v) <= 256

@@ -43,6 +43,8 @@ class FakeEcu(threading.Thread):
         self.codes = None           # {0x03: [b, ...], 0x07: [...]}: code replies after the count byte
         self.services = set()       # every service the logger asked for (single-frame requests)
         self.pending = []           # consecutive frames waiting for the logger's flow control
+        self.many = "all"           # several PIDs in one request: "all", "silent", "first" or "refuse"
+        self.multi = []             # how many PIDs each multi-PID request named
 
     def send(self, data):
         self.bus.send(can.Message(arbitration_id=cl.ENGINE_RX, is_extended_id=False,
@@ -78,6 +80,22 @@ class FakeEcu(threading.Thread):
         data = VALUES.get(pid, [0x40])
         self.send([2 + len(data), 0x41, pid] + data)
 
+    def answer_many(self, pids):
+        """Several PIDs in one request (SAE J1979 on CAN): one reply with every supported one."""
+        self.multi.append(len(pids))
+        if self.many == "silent":
+            return
+        if self.many == "refuse":
+            return self.send([3, 0x7F, 0x01, 0x12])
+        payload = [0x41]
+        for pid in pids[:1] if self.many == "first" else pids:
+            if pid in self.supported and pid % 0x20:
+                payload += [pid] + (BOOST if pid == 0x70 else VALUES.get(pid, [0x40]))
+        if len(payload) > 7:
+            self.send_long(payload)
+        elif len(payload) > 1:
+            self.send([len(payload)] + payload)
+
     def run(self):
         next_keepalive = 0.0
         while not self.stop:
@@ -97,6 +115,8 @@ class FakeEcu(threading.Thread):
                 self.pending = []
             elif d[0] == 0x02 and d[1] == 0x01:
                 self.answer(d[2])
+            elif 3 <= d[0] <= 7 and d[1] == 0x01:
+                self.answer_many(d[2:1 + d[0]])
             elif d[0] == 0x02 and d[1] == 0x06 and self.mode06:
                 self.answer06(d[2])
             elif d[0] == 0x01 and self.codes is not None and d[1] in self.codes:
@@ -120,7 +140,7 @@ def rig(tmp_path, monkeypatch):
                      supported_file=str(tmp_path / "supported.json"),
                      status_file=str(tmp_path / "status.json"),
                      live_file=str(tmp_path / "live.json"), upload_file=str(tmp_path / "upload.json"),
-                     end_after=1.0, hz=50, once=True)
+                     end_after=1.0, hz=50, part_mb=40.0, once=True)
     ecu = FakeEcu(channel)
     ecu.start()
     logger = threading.Thread(target=cl.run, args=(args,), daemon=True)
@@ -191,6 +211,46 @@ def test_default_preset_drive(rig):
     assert {float(r["fuel_status"]) for r in rows if r["fuel_status"]} == {2}          # closed loop
     assert {round(float(r["purge_pct"]), 1) for r in rows if r["purge_pct"]} == {10.2}  # 0x1A
     assert {"0C", "70"} <= set(json.loads((rig.tmp / "supported.json").read_text())["pids"])
+
+
+def test_rows_read_up_to_six_values_per_request(rig):
+    rig.logger.start()
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 30)
+    _finish(rig)
+    [(path, rows, meta)] = _drives(rig)
+    assert max(rig.ecu.multi) == 6 and meta["per_request"] == 6 and meta["batch_fallback_s"] is None
+    assert all(float(r["rpm"]) == 800 and float(r["boost_act_kpa"]) == 98 for r in rows[:-1])
+
+
+@pytest.mark.parametrize("many", ["silent", "first", "refuse"])
+def test_a_car_that_wont_answer_several_at_once_is_read_one_at_a_time(rig, many):
+    rig.ecu.many = many
+    rig.logger.start()
+    assert _wait(lambda: _status(rig).get("rows", 0) >= 20)
+    _finish(rig)
+    [(path, rows, meta)] = _drives(rig)
+    assert meta["per_request"] == 1 and isinstance(meta["batch_fallback_s"], (int, float))
+    assert all(float(r["rpm"]) == 800 for r in rows[:-1])
+    n = len(rig.ecu.multi)
+    assert n == cl.BATCH_GIVE_UP                                # then it stopped asking that way
+
+
+def test_up_to_20_rows_a_second_and_40_mb_parts_by_default():
+    assert cl.DEFAULT_HZ == 20.0 and cl.PART_MB == 40.0
+
+
+def test_a_drive_past_the_part_size_goes_on_in_a_new_part(rig):
+    rig.args.part_mb = 0.003                               # 3 KB parts: a few dozen rows each
+    rig.logger.start()
+    assert _wait(lambda: len(list((rig.tmp / "logs").glob("*/*.csv"))) >= 3)
+    _finish(rig)
+    drives = _drives(rig)
+    names = {f"{p.parent.name}/{p.name}": meta for p, _, meta in drives}
+    first = [m for m in names.values() if "follows" not in m]
+    assert len(first) == 1 and first[0]["ended_by"] == "part_full"
+    parts = [m for m in names.values() if "follows" in m]
+    assert all(m["follows"] in names for m in parts)       # each part names the one before it
+    assert sum(m["ended_by"] == "part_full" for m in names.values()) == len(names) - 1
 
 
 def test_preset_change_mid_drive_starts_new_file(rig):

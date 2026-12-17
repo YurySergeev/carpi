@@ -14,6 +14,7 @@ import pandas as pd
 from . import config, dyno, filters, health
 from .channels import DERIVED, add_derived
 
+FRAME_PER_CSV_BYTE = 1.2  # a prepared frame's memory per CSV byte (1.07-1.16 measured on 86 drives)
 SUMMARY_VERSION = 6      # 3: per-drive health numbers (health.py); 4: dyno pulls (dyno.py); 5: their method; 6: outside temp
 
 
@@ -136,7 +137,8 @@ class Store:
     def __init__(self, dirs=None):
         self.dirs = [Path(d) for d in (dirs or config.LOG_DIRS)]
         self.drives = {}            # id -> DriveInfo, ordered by start
-        self._frames = OrderedDict()
+        self._frames = OrderedDict()       # (path, mtime) -> prepared frame, least recently used first
+        self._sizes = {}                     # same keys -> the frame's memory, bytes
         self._lock = threading.RLock()       # the hosted copy serves several requests at once
         self._cache_file = config.CACHE_DIR / "index.json"
         self._poi = {}                       # poi file -> ((mtime_ns, size), document)
@@ -282,9 +284,23 @@ class Store:
                 return self._frames[key]
             df = self._load_prepared(info)
             self._frames[key] = df
-            while len(self._frames) > config.FRAME_CACHE_SIZE:
-                self._frames.popitem(last=False)
+            self._sizes[key] = int(df.memory_usage(deep=True).sum())
+            budget = config.FRAME_CACHE_MB * 1e6
+            while len(self._frames) > 1 and sum(self._sizes.values()) > budget:
+                old = next(k for k in self._frames if k != key)        # least recently used, never this one
+                del self._frames[old]
+                self._sizes.pop(old, None)
             return df
+
+    def in_memory(self):
+        """Drive ids whose frames are in memory, least recently used first."""
+        ids = {(info.path, info.mtime): did for did, info in self.drives.items()}
+        with self._lock:
+            return [ids[k] for k in self._frames if k in ids]
+
+    def cached_mb(self):
+        with self._lock:
+            return sum(self._sizes.values()) / 1e6
 
     def _disk_key(self, info):
         """Prepared-frame cache file. Changes when the CSV, the derived channels or the format change."""
@@ -308,8 +324,16 @@ class Store:
         return df
 
     def preload(self):
-        """Parse every drive into memory (the hosted copy does this in the background at startup)."""
-        for did in list(self.drives):
+        """Parse the newest drives into memory, as many as config.FRAME_CACHE_MB holds by their CSV size
+        (the hosted copy does this in the background at startup); older ones load when opened. Loaded
+        oldest first, so the newest end up most recently used and an eviction drops the oldest."""
+        budget, pick = config.FRAME_CACHE_MB * 1e6, []
+        for did in reversed(list(self.drives)):                  # newest first
+            pick.append(did)
+            if sum(self.drives[d].size for d in pick) * FRAME_PER_CSV_BYTE > budget:
+                pick.pop()
+                break
+        for did in reversed(pick):
             try:
                 self.frame(did)
             except Exception as ex:

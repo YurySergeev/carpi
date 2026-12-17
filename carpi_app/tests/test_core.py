@@ -234,3 +234,49 @@ def test_personal_bests_and_the_points_table():
     assert t[0]["sev"] == "crit" and t[0]["at"] == "drive" and t[1]["at"] == "0:10"
     assert [r["kind"] for r in table(rows, ["pull"])] == ["Full-throttle pull"]
     assert len({r["id"] for r in t}) == len(t)
+
+
+# ------------------------------------------------------------------ memory budget
+def _store_with(tmp_path, monkeypatch, n=4, rows=300):
+    monkeypatch.setattr("carpi_app.config.CACHE_DIR", tmp_path / ".cache")
+    for d in range(1, n + 1):
+        p = tmp_path / "logs" / f"2026-10-0{d}"
+        p.mkdir(parents=True)
+        lines = [HEADER] + [f"2026-10-0{d}T12:{i // 60:02d}:{i % 60:02d}.000,{i:.2f},1,800,40,99,30,10,1,1,1,15,10,0,"
+                            f"90,30,2,14.2,98" for i in range(rows)]
+        (p / "drive-120000.csv").write_text("\n".join(lines) + "\n")
+    return Store([tmp_path / "logs"])
+
+
+def test_drives_in_memory_stay_within_the_budget(tmp_path, monkeypatch):
+    store = _store_with(tmp_path, monkeypatch)
+    ids = list(store.drives)                                      # oldest first
+    one = store.frame(ids[0]).memory_usage(deep=True).sum() / 1e6
+    monkeypatch.setattr("carpi_app.config.FRAME_CACHE_MB", one * 2.5)
+    for did in ids:
+        store.frame(did)
+    assert store.in_memory() == ids[-2:] and store.cached_mb() <= one * 2.5    # least recently used went
+    store.frame(ids[-2])                                          # opened again: now the most recent
+    store.frame(ids[0])
+    assert store.in_memory() == [ids[-2], ids[0]]
+
+
+def test_the_drive_just_opened_stays_even_over_the_budget(tmp_path, monkeypatch):
+    store = _store_with(tmp_path, monkeypatch, n=2)
+    monkeypatch.setattr("carpi_app.config.FRAME_CACHE_MB", 0.0001)
+    ids = list(store.drives)
+    for did in ids:
+        assert len(store.frame(did)) == 300
+    assert store.in_memory() == ids[-1:]
+
+
+def test_preload_loads_the_newest_drives_that_fit(tmp_path, monkeypatch):
+    from carpi_app import data
+    store = _store_with(tmp_path, monkeypatch)
+    ids = list(store.drives)
+    per_drive = store.drives[ids[0]].size * data.FRAME_PER_CSV_BYTE / 1e6
+    monkeypatch.setattr("carpi_app.config.FRAME_CACHE_MB", per_drive * 2.5)
+    store.preload()
+    held = store.in_memory()
+    assert ids[-1] in held and ids[0] not in held and held == [d for d in ids if d in held]
+    assert store.cached_mb() <= per_drive * 2.5

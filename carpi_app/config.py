@@ -30,7 +30,8 @@ SHARED_TRACKS = Path(os.environ.get("CARPI_SHARED_TRACKS") or ROOT / "tracks.enc
 MAX_SCATTER_POINTS = 150_000   # scatter is randomly thinned above this (seeded, so it is stable)
 if PUBLIC:                     # small hosted box (Render free: 0.1 CPU, 512 MB)
     MAX_SCATTER_POINTS = 60_000
-FRAME_CACHE_SIZE = 200         # parsed drives kept in memory (~2 MB each)
+FRAME_CACHE_MB = float(os.environ.get("CARPI_FRAME_CACHE_MB") or 200)   # parsed drives kept in memory, MB
+                               # (the hosted copy runs in 512 MB; a 90-minute drive is ~7 MB at 8 rows/s)
 
 # ---- palette (same as analyze_drives.py so reports and app match)
 INK, INK2, MUTED = "#0b0b0b", "#52514e", "#898781"

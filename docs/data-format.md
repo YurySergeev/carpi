@@ -6,7 +6,7 @@ Each drive produces two files in a folder for its day, named after the drive's s
 
 One row per poll loop. Which columns exist, and how often each is filled, depends on the drive's preset ([phone-config.md](phone-config.md)). Values at the preset's top weight appear in every row. The others are blank on the rows where they weren't read (`df.ffill()` fills them).
 
-With the default preset, which matches every drive logged before presets existed (plus `purge_pct` and `fuel_status` from Dec 2026), that's about 7.7 rows/s on this car. The "fast" columns below appear in every row. The "slow" ones rotate, so each refreshes about every 1.6 s.
+With the default preset, which matches every drive logged before presets existed (plus `purge_pct` and `fuel_status` from Dec 2026), that was about 7.7 rows/s on this car, one value per request. From Dec 2026 the logger asks for up to six values per request (the drive's `per_request`) and allows up to 20 rows/s, so rows come about twice as often. The "fast" columns below appear in every row. The "slow" ones rotate, so each refreshes once every 12 rows.
 
 | Column | PID | Decoding (A, B, … = data bytes) | Unit | Rate (default preset) |
 | --- | --- | --- | --- | --- |
@@ -70,14 +70,15 @@ Written when the drive starts:
 - `utc_offset`: how far the Pi's local time was from UTC when the drive started (`-05:00`), so `start` and `time` can be converted after a trip to another time zone. If daylight saving starts or ends mid-drive, `time` jumps an hour; `elapsed_s` doesn't.
 - `preset` (`id` and `name`), and `weights`: PID → weight for the values actually logged
 - `fast_pids`: values at the top weight, read every row. `slow_pids`: the rest.
-- `follows`: only on a file started by a mid-drive preset change. It names the file before it (`2026-10-06/drive-171502.csv`).
+- `follows`: only on a file that continues a drive: after a mid-drive preset change, or once the file before it reached 40 MB (`--part-mb`). It names the file before it (`2026-10-06/drive-171502.csv`).
+- `per_request` (Dec 2026 on): how many values one request asked for, 6; 1 if the engine stopped answering several at once and the rest of the drive was read one value at a time. `batch_fallback_s`: when that happened, in seconds into the drive, else `null`.
 - `publish`: only when it's `false`. **Publish new drives** was off on the phone page at some point during the drive, so the drive is backed up but left off the public analyzer. It's written as soon as the switch goes off and stays even if it's switched back on. Adding it by hand to a drive's `.json` in the private data repo hides a drive that's already public ([data-sync.md](data-sync.md)).
 
 Refreshed every 30 s: `rows`, `duration_s`, `complete`. `"complete": false` means power was cut before the drive ended cleanly.
 
 Written once if the clock becomes trustworthy mid-drive (the phone set it, or NTP synced): `start_corrected`, the drive's real start time. The file name keeps the original, possibly wrong, time.
 
-Written at a clean end: `end`, and `ended_by`. `ended_by` is `engine_off` (normal), `preset_change` (a new file follows), or `stopped` (the service was stopped).
+Written at a clean end: `end`, and `ended_by`. `ended_by` is `engine_off` (normal), `preset_change` or `part_full` (a new file follows), or `stopped` (the service was stopped).
 
 Refreshed every 30 s (drives from Dec 2026 on): `pi`, the Pi's own health over the drive. Each field is `null` when it couldn't be read.
 
