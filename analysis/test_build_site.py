@@ -92,7 +92,8 @@ def test_build_writes_index_drive_json_and_web(tmp_path):
     pull = json.loads((out / "data" / "2026-11-02-second-pull.json").read_text(encoding="utf-8"))
     assert [p["gear"] for p in pull["dyno"]["pulls"]] == [2]       # 2nd gear, 1,900-3,800 rpm
     story = json.loads((out / "data" / "all.json").read_text(encoding="utf-8"))
-    assert set(story) == {"totals", "groups", "points", "checks", "health"}
+    assert set(story) == {"totals", "groups", "points", "checks", "health", "days", "project"}
+    assert story["project"]["tests"] > 500
     assert (story["totals"]["drives"], story["totals"]["skipped"]) == (len(PRE_PCV), 0)   # the curated drives
     assert (out / "index.html").exists()
 
@@ -272,3 +273,24 @@ def test_built_page_has_every_local_asset(tmp_path):
     refs = _page_refs(out / "index.html")
     missing = sorted(r for r in refs.local if not (out / r).exists())
     assert not missing, f"index.html references files the build lacks: {missing}"
+
+
+def test_count_tests_counts_python_and_js_tests(tmp_path):
+    (tmp_path / "tests" / "js").mkdir(parents=True)
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_one():\n    pass\n\n\ndef test_two():\n    pass\n\n\ndef helper():\n    pass\n")
+    (tmp_path / "analysis" / "test_b.py").write_text("class TestB:\n    def test_three(self):\n        pass\n")
+    (tmp_path / "analysis" / "notes.py").write_text("def test_not_in_a_test_file():\n    pass\n")
+    (tmp_path / "tests" / "js" / "x.test.mjs").write_text('test("a", () => {});\ntest("b", () => {});\n')
+    assert bs.count_tests(tmp_path) == 5
+    assert bs.count_tests() > 500
+
+
+def test_built_progress_page_has_every_local_asset(tmp_path):
+    out = tmp_path / "_site"
+    bs.build(REPO / "data" / "drives.toml", REPO / "web", out)
+    page = out / "progress" / "index.html"
+    refs = _page_refs(page)
+    missing = sorted(r for r in refs.local if not (page.parent / r).resolve().exists())
+    assert not missing, f"progress/index.html references files the build lacks: {missing}"
+    assert "progress/" in _page_refs(out / "index.html").local        # the main page links to it

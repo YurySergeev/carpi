@@ -31,6 +31,10 @@ jobs:
           cache-dependency-path: analysis/requirements.txt
       - run: pip install -r analysis/requirements.txt
       - run: python -m pytest analysis -q
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - run: node --test "tests/js/*.test.mjs"   # the progress page's script
       - name: Fetch the published drives
         run: git clone --depth 1 https://github.com/YurySergeev/carpi-live.git "$RUNNER_TEMP/carpi-live"
       - run: python analysis/build_site.py --out _site --all-drives "$RUNNER_TEMP/carpi-live/drives"

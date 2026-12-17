@@ -6,7 +6,8 @@ Reads the curated drive list in data/drives.toml, analyzes each CSV, and writes
   _site/data/drives.json   every drive's title, summary and sensor checks (+ "upcoming")
   _site/data/<id>.json     one drive's 1-second trace, fuel-trim bands and dyno pulls
   _site/data/all.json      the story from every drive: totals, pooled fuel trim,
-                           idle trim by date, check tallies
+                           idle trim by date, check tallies, drives per day,
+                           and the repo's test count (for the progress page)
 next to a copy of web/. Exits non-zero with a clear message on any bad input, so
 the GitHub Action never deploys a half-built site. Without --all-drives the story
 is told from the curated drives, so local builds and tests need no network.
@@ -28,10 +29,24 @@ REPO = Path(__file__).resolve().parent.parent
 REQUIRED_KEYS = ["id", "file", "title", "date"]
 SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BUILD_MARKER = ".carpi-build"   # marks a folder build() created, so only those get deleted
+TEST_DIRS = ("tests", "carpi_app/tests", "analysis")
+PY_TEST = re.compile(r"^\s*def test_", re.M)
+JS_TEST = re.compile(r"^\s*test\(", re.M)
 
 
 class BuildError(Exception):
     pass
+
+
+def count_tests(repo=REPO):
+    """The repo's automated tests, for the progress page: Python test functions in test_*.py files
+    and test() calls in tests/js/*.test.mjs."""
+    repo = Path(repo)
+    n = sum(len(PY_TEST.findall(p.read_text(encoding="utf-8")))
+            for d in TEST_DIRS for p in (repo / d).rglob("test_*.py"))
+    n += sum(len(JS_TEST.findall(p.read_text(encoding="utf-8")))
+             for p in (repo / "tests" / "js").glob("*.test.mjs"))
+    return n
 
 
 def read_manifest(path):
@@ -132,6 +147,7 @@ def build(manifest, web_dir, out_dir, all_drives=None):
                      "dyno": {"pulls": result["dyno"], "note": ca.dyno.ASSUMPTIONS}})
     _write_json(out_dir / "data" / "drives.json",
                 {"drives": index, "upcoming": doc.get("upcoming", "")})
+    story["project"] = {"tests": count_tests()}
     _write_json(out_dir / "data" / "all.json", story)
     return index
 

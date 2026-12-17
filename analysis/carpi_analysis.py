@@ -267,12 +267,13 @@ def group_index(tag):
 def fleet(paths):
     """The viewer's story from every drive: totals, fuel trim by rpm band pooled per group (each
     drive's band weighted by its time in the band), one idle-trim point per drive, and every sensor
-    check tallied. A drive that can't be analyzed (missing columns, under MIN_ROWS rows, no date) is
-    skipped and counted. Dates only, never a time of day."""
+    check tallied, and drives and miles per day. A drive that can't be analyzed (missing columns, under
+    MIN_ROWS rows, no date) is skipped and counted. Dates only, never a time of day."""
     totals = {"drives": 0, "skipped": 0, "miles": 0.0, "hours": 0.0, "samples": 0, "latest": None}
     counts = [{"drives": 0, "miles": 0.0} for _ in GROUPS]
     pooled = [[[0.0, 0.0] for _ in BANDS] for _ in GROUPS]    # per group, per band: [sum trim x s, sum s]
     points, checks, healths = [], {}, []
+    per_day = {}                                              # day -> [drives, miles]
     for path in sorted(Path(p) for p in paths):
         meta = drive_meta(path)
         day = drive_date(path, meta)
@@ -293,6 +294,9 @@ def fleet(paths):
         totals["hours"] += s["duration_s"] / 3600
         totals["samples"] += s["samples"]
         totals["latest"] = max(totals["latest"] or day, day)
+        today = per_day.setdefault(day, [0, 0.0])
+        today[0] += 1
+        today[1] += s["distance_mi"]
         counts[g]["drives"] += 1
         counts[g]["miles"] += s["distance_mi"]
         for acc, b in zip(pooled[g], bands):
@@ -316,7 +320,8 @@ def fleet(paths):
     } for (label, _), n, acc in zip(GROUPS, counts, pooled)]
     points.sort(key=lambda p: p[0])
     return {"totals": totals, "groups": groups, "points": points, "checks": list(checks.values()),
-            "health": health_story(healths)}
+            "health": health_story(healths),
+            "days": [[d, n, round(mi, 1)] for d, (n, mi) in sorted(per_day.items())]}
 
 
 def health_story(healths):

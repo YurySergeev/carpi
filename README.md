@@ -2,7 +2,7 @@
 
 A Raspberry Pi that lives on my Audi's OBD-II port, asks the engine ECU for 26 live values about 10 times a second, up to six in each request, and writes one CSV per drive.
 
-**[Explore the drives in the viewer →](https://yurysergeev.github.io/carpi/)**
+**[Explore the drives in the viewer →](https://yurysergeev.github.io/carpi/)** · **[How it was built, day by day →](https://yurysergeev.github.io/carpi/progress/)**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/drive-trace-dark.png">
@@ -135,6 +135,7 @@ Full report: [docs/baseline-2026-09-25.md](docs/baseline-2026-09-25.md)
 | `analyze_drives.py` | Per-drive HTML reports and compare-by-tag, on a PC |
 | `carpi_app/`, `deploy/` | The analyzer app, and publishing it to Render: `publish.py`, the safety check `check_drives.py`, and `data-repo/` (the master copy of `carpi-data`'s README and publish workflow) |
 | `analysis/`, `web/`, `data/` | The public drive viewer: analysis, page, and the published drives |
+| `web/progress/` | The progress page: every working day, newest first, with the drives logged in between ([yurysergeev.github.io/carpi/progress/](https://yurysergeev.github.io/carpi/progress/)); its script's tests are in `tests/js/` (`node --test "tests/js/*.test.mjs"`) |
 | `tests/` | Logger, presets, Bluetooth protocol, uploads, analysis and UDS tests (`python -m pytest tests -q`; run on every push) |
 | `docs/` | How it works, building and wiring it, data format, phone page, uploads, the baseline report |
 | `CarPi_HANDOFF.md` | Current state and backlog, for picking the project up in a new session |

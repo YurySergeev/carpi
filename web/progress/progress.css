@@ -1,0 +1,172 @@
+/* CarPi progress page: its own styles. The shared look (tokens, type, top bar, shifter, buttons,
+   footer, motion, Sport mode) is in ../site.css. Colors come from its tokens, so Sport mode works. */
+
+/* ---------- Opening section: shorter than the main page's, five totals ---------- */
+
+.hero--short {
+  min-height: auto;
+  padding: calc(var(--bar-h) + 4rem) 0 clamp(3rem, 6vw, 4.5rem);
+}
+.hero--short .hero-title { max-width: 20ch; font-size: clamp(2.25rem, 5vw, 4.5rem); text-wrap: balance; }
+.hero--short .hero-sub { max-width: 44rem; }
+
+.btn:hover .icon--down,
+.btn:focus-visible .icon--down { transform: translateY(4px); }
+
+/* Totals, as on the main page (style.css), five across on wide screens */
+.totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: clamp(2.5rem, 5vw, 3.5rem);
+  border-top: 1px solid var(--hair-dark);
+}
+@media (min-width: 768px) { .totals { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.total {
+  display: flex;
+  flex-direction: column-reverse;   /* number above its label */
+  gap: 0.35rem;
+  padding: 1.1rem 1rem 0 0;
+}
+.total dt { color: var(--on-dark-muted); font-size: var(--fs-small); line-height: 1.3; }
+.total dd {
+  color: var(--on-dark);
+  font-size: clamp(1.75rem, 3.2vw, 2.75rem);
+  font-stretch: var(--wide);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 479px) { .total dd { font-size: 7vw; } }
+
+/* ---------- Up next ---------- */
+
+.next-list { display: grid; gap: 1.25rem; max-width: 62rem; margin: 2rem 0 0; padding: 0; list-style: none; }
+.next-list li {
+  padding-left: 1.25rem;
+  border-left: 3px solid var(--red);
+  color: var(--body);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+.next-list strong { color: var(--ink); }
+
+/* ---------- Logbook: a line down the left, a red marker per entry, its date beside it ---------- */
+
+.log { --date-w: 8.5rem; position: relative; max-width: 64rem; margin-top: 2.5rem; }
+.log::before {
+  content: "";
+  position: absolute;
+  top: 0.4rem;
+  bottom: 0;
+  left: var(--date-w);
+  width: 2px;
+  background: var(--ink);
+}
+.entry,
+.strip { position: relative; margin-left: var(--date-w); padding-left: 2rem; }
+.entry { padding-bottom: 2.5rem; scroll-margin-top: calc(var(--bar-h) + 1.5rem); }
+.entry::before {
+  content: "";
+  position: absolute;
+  top: 0.45rem;
+  left: -5px;
+  width: 12px;
+  height: 12px;
+  background: var(--red);
+}
+.when {
+  position: absolute;
+  top: 0.15rem;
+  left: calc(-1 * var(--date-w));
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: calc(var(--date-w) - 1.25rem);
+  margin: 0;
+  text-align: right;
+}
+.day-n,
+.when .drives {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.day-n { text-transform: uppercase; }
+.when .date { font-stretch: var(--semi-wide); font-weight: 700; color: var(--ink); }
+
+.entry-title {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.25rem, 2vw, 1.5rem);
+  font-stretch: var(--semi-wide);
+  line-height: 1.2;
+  color: var(--ink);
+}
+.entry p { max-width: 64ch; margin: 0 0 0.75rem; color: var(--body); line-height: 1.55; }
+.entry .fix { padding-left: 0.9rem; border-left: 3px solid var(--red); color: var(--muted); font-size: var(--fs-sub); }
+.entry .fix strong { color: var(--ink); }
+
+.tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.25rem 0 0.75rem; padding: 0; list-style: none; }
+.tags li {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--hair-strong);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--body);
+}
+.code-link {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--red);
+  text-underline-offset: 3px;
+}
+.code-link:hover,
+.code-link:focus-visible { color: var(--red); }
+
+/* ---------- Drive strips between entries (filled in by progress.js) ---------- */
+
+.strip { margin-bottom: 2.5rem; }
+.strip-label {
+  margin: 0 0 0.4rem;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.strip-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.9rem;
+  margin: 0 0 0.4rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--body);
+}
+.strip-line.is-gap { border-style: dashed; background: transparent; color: var(--muted); font-style: italic; }
+.bars { display: flex; flex: none; align-items: flex-end; gap: 2px; height: 28px; }
+.bars i { display: block; width: 6px; background: var(--ink); }
+
+/* ---------- Phones: the date goes above the entry ---------- */
+
+@media (max-width: 639px) {
+  .log { --date-w: 0rem; }
+  .entry,
+  .strip { padding-left: 1.25rem; }
+  .when {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+    width: auto;
+    margin-bottom: 0.35rem;
+    text-align: left;
+  }
+  .strip-line { flex-wrap: wrap; }
+}

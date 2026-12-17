@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How CarPi was built · Yury Sergeev</title>
+  <meta name="description" content="How CarPi grew, one working day at a time: a Raspberry Pi on a 2017 Audi A3's OBD-II port, from a first drive log to a car-health system, with the drives logged in between.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="../site.css?v=2026-12-15">
+  <link rel="stylesheet" href="progress.css?v=2026-12-17">
+  <script>
+    document.documentElement.classList.add('js');
+    // Restore Sport mode before first paint. Shared with the main site: same origin, same key.
+    try { if (localStorage.getItem('mode') === 'sport') document.documentElement.dataset.mode = 'sport'; } catch (e) {}
+  </script>
+  <script src="../site.js?v=2026-12-15" defer></script>
+  <script type="module" src="progress.js?v=2026-12-17"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner wrap">
+      <a class="brand" href="https://yurysergeev.github.io/">Yury Sergeev</a>
+      <nav class="nav" id="site-nav" aria-label="Sections">
+        <ul>
+          <li><a href="../">CarPi</a></li>
+          <li><a href="#next">Up next</a></li>
+          <li><a href="#log">Logbook</a></li>
+          <li><a href="#2026-09-25">Day 1</a></li>
+        </ul>
+      </nav>
+      <button class="shifter" type="button" aria-pressed="false" aria-label="Sport mode" title="Shift to Sport">
+        <span class="gear-gate" aria-hidden="true">
+          <span class="gear" data-gear="D">D</span>
+          <span class="gear" data-gear="S">S</span>
+        </span>
+        <svg class="lever" viewBox="0 0 44 64" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="lever-trim" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#f2f2f2"/>
+              <stop offset="0.35" stop-color="#7a7a7a"/>
+              <stop offset="0.62" stop-color="#d8d8d8"/>
+              <stop offset="1" stop-color="#4a4a4a"/>
+            </linearGradient>
+            <radialGradient id="lever-boot" cx="0.5" cy="0.48" r="0.62">
+              <stop offset="0" stop-color="#6a6a6a"/>
+              <stop offset="0.6" stop-color="#4a4a4a"/>
+              <stop offset="1" stop-color="#2c2c2c"/>
+            </radialGradient>
+            <!-- perforated leather: staggered rows of small holes -->
+            <pattern id="lever-perf" width="2.6" height="2.3" patternUnits="userSpaceOnUse">
+              <circle cx="0.65" cy="0.575" r="0.5"/>
+              <circle cx="1.95" cy="1.725" r="0.5"/>
+            </pattern>
+            <radialGradient id="lever-knob" cx="0.42" cy="0.36" r="0.72">
+              <stop offset="0" stop-color="#4e4e4e"/>
+              <stop offset="0.45" stop-color="#1f1f1f"/>
+              <stop offset="1" stop-color="#070707"/>
+            </radialGradient>
+            <radialGradient id="lever-shine" cx="0.5" cy="0.5" r="0.5">
+              <stop offset="0" stop-color="#fff" stop-opacity="0.42"/>
+              <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="lever-button" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f6f6f6"/>
+              <stop offset="0.5" stop-color="#9c9c9c"/>
+              <stop offset="1" stop-color="#383838"/>
+            </linearGradient>
+          </defs>
+          <!-- console trim and the leather boot inside it -->
+          <rect class="lever-frame" x="3" y="2" width="38" height="60" rx="10"/>
+          <rect class="lever-boot" x="6" y="5" width="32" height="54" rx="7.5"/>
+          <rect class="lever-glow" x="6.6" y="5.6" width="30.8" height="52.8" rx="7"/>
+          <path class="lever-folds" d="M9.6 9.6 L15.2 16.4 M34.4 9.6 L28.8 16.4 M9.6 54.4 L15.2 47.4 M34.4 54.4 L28.8 47.4 M7.4 31.6 H11.8 M36.6 31.6 H32.2"/>
+          <path class="lever-folds-lit" d="M10.6 9.1 L16.1 15.8 M33.4 9.1 L27.9 15.8 M10.6 54.9 L16.1 48 M33.4 54.9 L27.9 48 M7.4 30.6 H11.8 M36.6 30.6 H32.2"/>
+          <!-- the knob: release button at the front, facing the windshield -->
+          <g class="lever-knob-group">
+            <ellipse class="lever-shadow" cx="22" cy="27.6" rx="13" ry="17"/>
+            <rect class="lever-button" x="16.9" y="6.4" width="10.2" height="6.2" rx="2.4"/>
+            <path class="lever-knob" d="M22 10 C28.4 10 31.9 13.4 32.2 19 L33.4 33.4 C33.8 38.8 29.6 42.4 22 42.4 C14.4 42.4 10.2 38.8 10.6 33.4 L11.8 19 C12.1 13.4 15.6 10 22 10 Z"/>
+            <path class="lever-edge" d="M22 10 C28.4 10 31.9 13.4 32.2 19 L33.4 33.4 C33.8 38.8 29.6 42.4 22 42.4 C14.4 42.4 10.2 38.8 10.6 33.4 L11.8 19 C12.1 13.4 15.6 10 22 10 Z"/>
+            <path class="lever-perf" d="M22 12.7 C26.9 12.7 29.4 15.3 29.6 19.4 L30.7 33 C31 36.9 27.9 39.7 22 39.7 C16.1 39.7 13 36.9 13.3 33 L14.4 19.4 C14.6 15.3 17.1 12.7 22 12.7 Z"/>
+            <path class="lever-stitch" d="M22 12.7 C26.9 12.7 29.4 15.3 29.6 19.4 L30.7 33 C31 36.9 27.9 39.7 22 39.7 C16.1 39.7 13 36.9 13.3 33 L14.4 19.4 C14.6 15.3 17.1 12.7 22 12.7 Z"/>
+            <ellipse class="lever-shine" cx="19" cy="21.6" rx="5.4" ry="7.4"/>
+            <path class="lever-button-lit" d="M18.8 7.7 H25.2"/>
+          </g>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Shift lights: sweep across the top when shifting into Sport -->
+  <div class="shift-lights" aria-hidden="true">
+    <span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span>
+    <span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span>
+    <span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span><span style="--i:11"></span>
+  </div>
+
+  <main id="content">
+    <section class="hero hero--short" id="top" aria-labelledby="page-title">
+      <div class="hero-inner wrap">
+        <h1 class="eyebrow" id="page-title">CarPi <span class="eyebrow-sep">·</span> How it was built</h1>
+        <p class="hero-title">From one drive log to a car-health system.</p>
+        <p class="hero-sub">A Raspberry Pi on my Audi A3's OBD-II port, built up one working day at a time. Newest first, with the drives the car logged in between.</p>
+        <div class="hero-actions">
+          <a class="btn btn--light" href="#2026-09-25">
+            Start from Day 1
+            <svg class="icon icon--down" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v13M5 11l5 5 5-5"/></svg>
+          </a>
+          <a class="btn btn--outline-light" href="../">The CarPi page</a>
+        </div>
+        <dl class="totals" aria-label="Project totals">
+          <div class="total"><dt>Days since the start</dt><dd id="total-days">–</dd></div>
+          <div class="total"><dt>Working days</dt><dd id="total-work">–</dd></div>
+          <div class="total"><dt>Drives logged</dt><dd id="total-drives">–</dd></div>
+          <div class="total"><dt>Miles</dt><dd id="total-miles">–</dd></div>
+          <div class="total"><dt>Automated tests</dt><dd id="total-tests">–</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section section--white" id="next" aria-labelledby="next-h">
+      <div class="wrap">
+        <h2 class="section-label" id="next-h">Up next</h2>
+        <ul class="next-list">
+          <li><strong>Retest after the PCV repair.</strong> The first drive showed the engine adding 8.6% fuel at idle, the signature of a small vacuum leak. The PCV valve gets replaced, then the same kinds of drives get logged again to see whether the extra fuel goes away.</li>
+          <li><strong>Faster rows.</strong> A one-off check of how long the engine waits between the pieces of a long reply is built and tested; it runs on the car next, parked with the engine on.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section section--gray" id="log" aria-labelledby="log-h">
+      <div class="wrap">
+        <h2 class="section-label" id="log-h">Logbook · newest first</h2>
+        <div class="log">
+
+          <article class="entry" id="2026-12-17" data-days="2026-12-17">
+            <p class="when"><span class="day-n">Day 11</span> <span class="date"><time datetime="2026-12-17">Dec 17</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">Six values per request</h3>
+            <p>The logger used to ask the engine for one value at a time. The OBD-II standard allows six per request, so I tested that on the car first with a one-off probe, then built it in: about 11 rows a second with the engine running, up from 7.6. Health checks now compare warm-up, charging and idle fuel trim with drives at a similar outside temperature, and the GPS and motion sensor only count where they agree with the car's own speed.</p>
+            <p class="fix"><strong>Problem solved:</strong> the hosted analyzer had failed every deploy since that morning. The build saved every drive pre-parsed, but the Docker image kept file times only to the whole second, so the cache never matched and each start re-read all 90 drives and ran out of the free plan's 512 MB. I reproduced it in Docker with the same limit, fixed the cache key, and it has deployed since.</p>
+            <ul class="tags" aria-label="Skills"><li>SAE J1979</li><li>ISO-TP</li><li>pytest</li><li>Docker</li><li>Memory</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/295577d...main">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-12-16" data-days="2026-12-16">
+            <p class="when"><span class="day-n">Day 10</span> <span class="date"><time datetime="2026-12-16">Dec 16</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">New hardware, and a map of it</h3>
+            <p>I fitted a GPS receiver, a battery-backed clock chip, a motion sensor and a small buzzer, so CarPi beeps when it's ready, recording, or has a problem. Drive routes show on the public analyzer only behind a password, and each login alerts my phone. I also drew the wiring and system maps and wrote a build guide.</p>
+            <ul class="tags" aria-label="Skills"><li>I²C</li><li>GPS</li><li>Raspberry Pi</li><li>Privacy</li><li>SVG</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/a231d63...295577d">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-12-15" data-days="2026-12-15">
+            <p class="when"><span class="day-n">Day 9</span> <span class="date"><time datetime="2026-12-15">Dec 15</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">Car health, trouble codes and a virtual dyno</h3>
+            <p>CarPi now reads the car's stored and pending trouble codes, counts misfires per cylinder, and tracks one health number per drive against the car's own normal. It works out the gear at every moment, draws power and torque from full-throttle pulls, and marks points of interest after each drive. The public viewer got a redesign to match my main site.</p>
+            <p class="fix"><strong>Problem solved:</strong> the Pi loses power with the car, so a drive's details could be lost mid-write. Each drive's details now reach the SD card before the file is renamed, and every drive records the Pi's own power health.</p>
+            <ul class="tags" aria-label="Skills"><li>OBD-II Modes 03/07</li><li>pandas</li><li>Data analysis</li><li>GitHub Pages</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/11228f9...a231d63">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-11-02" data-days="2026-11-02 2026-11-03">
+            <p class="when"><span class="day-n">Days 7–8</span> <span class="date"><time datetime="2026-11-02">Nov 2</time>–<time datetime="2026-11-03">3</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">The phone runs the Pi</h3>
+            <p>A Settings tab on the phone page manages the Pi's Wi-Fi through NetworkManager, sets its clock, controls drive uploads, and shuts it down or restarts it. New Wi-Fi passwords go only to NetworkManager: never on a command line, in a reply, or in the page's storage. The next day the Pi learned to analyze the drive being recorded, or any saved drive, and send the results to the phone.</p>
+            <p class="fix"><strong>Problem solved:</strong> with no clock chip, the Pi came back at a stale time after every power cut. The phone now sets the clock when the Pi is behind, and the logger records the correction with the drive.</p>
+            <ul class="tags" aria-label="Skills"><li>D-Bus</li><li>NetworkManager</li><li>polkit</li><li>Bluetooth LE</li><li>systemd</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/6ada8f0...11228f9">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-10-30" data-days="2026-10-30">
+            <p class="when"><span class="day-n">Day 6</span> <span class="date"><time datetime="2026-10-30">Oct 30</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">Live values, and choosing what to log</h3>
+            <p>The phone page gained a Live tab that shows chosen values about twice a second, a warm-up card for cold starts, and a way to pick which values the logger records.</p>
+            <ul class="tags" aria-label="Skills"><li>JavaScript</li><li>Bluetooth LE</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/2f9b6a9...6ada8f0">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-10-13" data-days="2026-10-13 2026-10-14">
+            <p class="when"><span class="day-n">Days 4–5</span> <span class="date"><time datetime="2026-10-13">Oct 13</time>–<time datetime="2026-10-14">14</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">The phone talks to the Pi</h3>
+            <p>I added a Bluetooth service on the Pi and a phone page that connects to it with Web Bluetooth, with a dashboard of what the logger is doing. The next day it learned to reconnect by itself when the link drops.</p>
+            <ul class="tags" aria-label="Skills"><li>Bluetooth LE</li><li>Web Bluetooth</li><li>Python</li><li>JavaScript</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/edd66c1...2f9b6a9">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-10-02" data-days="2026-10-02">
+            <p class="when"><span class="day-n">Day 3</span> <span class="date"><time datetime="2026-10-02">Oct 2</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">An analyzer anyone can open</h3>
+            <p>An interactive app for every drive: time series, one value against another, drive-to-drive comparisons, and a gallery of worked examples, with a phone layout. I first published it on Hugging Face, then moved it to Render the same day.</p>
+            <ul class="tags" aria-label="Skills"><li>Dash</li><li>Plotly</li><li>pandas</li><li>Docker</li><li>Render</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/c9a705a...edd66c1">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-09-26" data-days="2026-09-26">
+            <p class="when"><span class="day-n">Day 2</span> <span class="date"><time datetime="2026-09-26">Sep 26</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">A public drive viewer</h3>
+            <p>Each drive now goes in a folder for its day, and a static page on GitHub Pages charts the drives, breaks fuel trim down by engine speed, and checks every sensor against known values. A GitHub Action tests the analysis before every publish, and the page never shows a time of day.</p>
+            <p class="fix"><strong>Problem solved:</strong> the Pi had no clock chip and came back at a stale time after every power cut, so two drives could get the same name. A taken name now gets a suffix, and files are opened so that a new drive can never overwrite an earlier one.</p>
+            <ul class="tags" aria-label="Skills"><li>Python</li><li>GitHub Actions</li><li>GitHub Pages</li><li>uPlot</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/compare/a6659db...c9a705a">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+          <article class="entry" id="2026-09-25" data-days="2026-09-25">
+            <p class="when"><span class="day-n">Day 1</span> <span class="date"><time datetime="2026-09-25">Sep 25</time></span><span class="drives"></span></p>
+            <h3 class="entry-title">The logger, and the first finding</h3>
+            <p>A Raspberry Pi with a CAN board on the OBD-II port asks the engine for live values over SocketCAN and writes one CSV per drive. The car's gateway keeps engine traffic off the port, so listening isn't enough: CarPi asks for every value. The first drive already found something: the engine adds 8.6% fuel at idle but under 1% while driving, the signature of a small vacuum leak.</p>
+            <ul class="tags" aria-label="Skills"><li>Python</li><li>SocketCAN</li><li>ISO-TP</li><li>systemd</li><li>Raspberry Pi</li></ul>
+            <a class="code-link" href="https://github.com/YurySergeev/carpi/commits/a6659db">See the code <span aria-hidden="true">↗</span></a>
+          </article>
+
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <nav class="footer-links" aria-label="More">
+        <a class="is-back" href="../"><span aria-hidden="true">←</span> Back to CarPi</a>
+        <a href="https://github.com/YurySergeev/carpi">Source on GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <p class="footer-legal">© 2026 Yury Sergeev · Developed with help from <a href="https://claude.ai">Claude</a></p>
+    </div>
+  </footer>
+</body>
+</html>

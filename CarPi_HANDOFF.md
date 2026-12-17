@@ -54,6 +54,7 @@ Read sections 1–3 before doing anything. The rest is reference.
   - shell commands typed into a Python REPL
   - a script saved to `~/` instead of `~/carpi/`
 - Give copy-paste-ready commands.
+- **Progress page upkeep:** every change adds or extends that working day's entry in `web/progress/index.html` (newest first, "Day N" counting working days, first person, facts only), in the **same commit**, so Yury reviews the wording in the diff. The newest entry's "See the code" link runs `compare/<last commit before it>...main`; when a newer entry is added, freeze the previous one's link to its last commit. `analysis/test_progress_page.py` checks dates, order, labels, links and that no time of day appears.
 
 ---
 
@@ -136,6 +137,7 @@ Every drive is backed up to `carpi-data` within a few minutes of the Pi next hav
 | `analyze_drives.py` | Local batch reporter. Takes CSVs, folders, wildcards or a `.txt` list and writes `reports/`: an `index.html` (compare by tag, idle-trim history), one HTML + JSON per drive, and `drives.csv`. Incremental: skips drives already reported unless `--force`. Thresholds are in the `T` dict. | `python analyze_drives.py logs --open` |
 | `analysis/carpi_analysis.py`, `analysis/build_site.py` | Analysis behind the GitHub Pages viewer. Builds `_site/` from `data/drives.toml`; `--all-drives DIR` tells the story from every drive in DIR (CI uses a `carpi-live` clone). Uses `elapsed_s` only. | `python -m pytest analysis -q`, `python analysis/build_site.py --out _site [--all-drives DIR]` |
 | `web/` | Static viewer front end (HTML/CSS/JS) | Built into `_site/` by CI |
+| `web/progress/` | The progress page: hand-written entries per working day; `progress.js` adds drive strips and totals from `data/all.json` (`days`, `project.tests`) | Built with the viewer; `analysis/test_progress_page.py`, `tests/js/progress.test.mjs` (Node, run by the Pages workflow) |
 | `.github/workflows/pages.yml` | On push to `main`: Python 3.11, pytest, build, deploy Pages. A failure leaves the last good site live. | |
 | `carpi_app/` | Dash analyzer: time series, X vs Y, compare drives, 3-axis map. Built from registries: `channels.py` (`@derived`), `filters.py` (`@row_filter`), `events.py` (`@detector`), `views/` (`@register`). The query box goes through `safe_query.py`, a whitelist parser. | `python -m carpi_app` (or `analyzer.bat`) opens `http://127.0.0.1:8050`. Tests: `python -m pytest carpi_app/tests -q` |
 | `deploy/publish.py` | Bundles the app and every unique drive into `deploy/build/site/` and pushes it to `carpi-live`, which Render redeploys (3–5 min). `--exclude` / `--include` filter drives; `--logs DIR` reads drives from DIR; drives with `"publish": false` are left out. | `python deploy/publish.py build` (local only) / `render` (pushes: ask first) |

@@ -164,3 +164,24 @@ def test_misfires_join_once_five_drives_have_them(tmp_path):
 def test_idle_trim_stays_in_the_finding_not_in_health(tmp_path):
     keys = {h["key"] for h in ca.fleet([_healthy(tmp_path, "2026-10-01")])["health"]}
     assert "idle_trim" not in keys
+
+
+def test_days_count_drives_and_miles_per_date(tmp_path):
+    paths = [
+        _drive(tmp_path, "2026-10-01/drive-100000.csv", drive_rows=720),     # 72 s at 50 km/h = 1 km
+        _drive(tmp_path, "2026-10-01/drive-110000.csv", drive_rows=1440),    # 2 km
+        _drive(tmp_path, "2026-10-03/drive-100000.csv"),                     # idle only
+        _drive(tmp_path, "2026-10-02/drive-100000.csv", idle_rows=5),        # skipped: too short
+    ]
+    story = ca.fleet(paths)
+    days = story["days"]
+    assert [d[0] for d in days] == ["2026-10-01", "2026-10-03"]              # sorted; the skipped day is absent
+    assert [d[1] for d in days] == [2, 1]
+    assert days[0][2] == pytest.approx(3 * ca.KPH_TO_MPH, abs=0.1) and days[1][2] == 0
+    assert sum(d[1] for d in days) == story["totals"]["drives"]
+    assert sum(d[2] for d in days) == pytest.approx(story["totals"]["miles"], abs=0.1)
+    assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d[0]) for d in days)
+
+
+def test_no_drives_gives_no_days():
+    assert ca.fleet([])["days"] == []
